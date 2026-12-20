@@ -6,13 +6,13 @@
 - Expected return: **-0.33%** -> target **25,643**
 - Raw Kronos path end: **24,960** (-3.03%); sample 10-90% band at end: **24,715 - 25,178**
 - Empirically calibrated 10-90% band at end: **24,412 - 27,165**
-- Ridge full model predicted return: **+11.10%**
+- Ridge full model predicted return: **+10.84%**
 - Bank Nifty raw Kronos: **57,241** (-11.02%); gated 10/90: **63,609** (bull, trend +12.0%)
 - Nifty IT raw Kronos: **32,093** (-1.85%); gated 10/90: **32,258** (bull, trend +8.6%)
 
 ## Latest news sentiment
 
-- Headlines analysed (last 3 days): **256**, mean sentiment **+0.13**
+- Headlines analysed (last 3 days): **234**, mean sentiment **+0.12**
 
 **Most positive headlines**
 
@@ -23,6 +23,5 @@
 **Most negative headlines**
 
 - -0.85 | Nifty IT falls 2.7% as HCL Tech, Infosys lead sell-off - The Economic Times (The Economic Times)
-- -0.84 | Stock market crash: Nifty near 25,500, Sensex tanks 1500 points in two days; why is market down today? 5 reasons - Livemint (Livemint)
+- -0.83 | Sensex falls in early trade; Nifty slips below 25,500 amid selling in IT stocks - DD News (DD News)
 - -0.83 | Opening Bell: Sensex Falls 287 Points, Nifty 50 Declines 83 Points as Auto and FMCG Stocks Weigh - Dalal Street Investment Journal (Dalal Street Investment Journal)
-

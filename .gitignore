@@ -85,5 +85,6 @@ nifty_analysis/improved/heavyweight_volume.csv
 nifty_analysis/improved/volume_proxy_raw.csv
 nifty_analysis/improved/nifty_daily_extended.csv
 nifty_analysis/improved/*.log
+nifty_analysis/improved/cases/*.log
 finetune_csv/pretrained/
 finetune_csv/finetuned/
