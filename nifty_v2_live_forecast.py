@@ -33,28 +33,33 @@ OUT.mkdir(parents=True, exist_ok=True)
 
 def conditional_quantiles(meta: pd.DataFrame, origin: pd.Timestamp, h: int,
                           vol21: float, trend_regime: str):
+    """Scale the nearest cached horizon's residual quantiles to horizon h."""
+    ref_h = h if (meta["h"] == h).any() else (21 if h <= 42 else 63)
     end = pd.to_datetime(meta["end_date"])
-    prior = meta[(meta["h"] == h) & (end <= origin) & meta["residual_gated"].notna()]
+    prior = meta[(meta["h"] == ref_h) & (end <= origin) & meta["residual_gated"].notna()]
     resid = prior["residual_gated"].to_numpy(float)
     q10, q90 = np.quantile(resid, [0.10, 0.90])
-    sig = np.maximum(prior["vol21"].to_numpy(float) * np.sqrt(h), 1e-5)
+    scale = np.sqrt(h / float(ref_h))
+    sig = np.maximum(prior["vol21"].to_numpy(float) * np.sqrt(ref_h), 1e-5)
     zq10, zq90 = np.quantile(resid / sig, [0.10, 0.90])
     same = prior[prior["trend_regime"] == trend_regime]["residual_gated"].to_numpy(float)
     rq10, rq90 = np.quantile(same, [0.10, 0.90]) if len(same) >= 25 else (q10, q90)
     return {
-        "global": (q10, q90),
+        "global": (q10 * scale, q90 * scale),
         "vol": (zq10 * max(vol21, 1e-5) * np.sqrt(h),
                 zq90 * max(vol21, 1e-5) * np.sqrt(h)),
-        "regime": (rq10, rq90),
+        "regime": (rq10 * scale, rq90 * scale),
     }, len(prior)
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--horizon", type=int, default=21)
+    parser.add_argument("--tag", default=None)
     parser.add_argument("--sample-count", type=int, default=3)
     parser.add_argument("--context", type=int, default=256)
     args = parser.parse_args()
+    tag = args.tag or f"{args.horizon}d"
 
     nifty = load_nifty_daily(extended=True)
     last_date = nifty.index[-1]
@@ -82,9 +87,10 @@ def main():
     flat = blend_flat(raw, last_close, 0.0)
     gated = raw if neutral else blend_drift(raw, last_close, 0.1, mu)
 
-    # Adaptive hedge weights from prior ended 1m forecasts
+    # Adaptive hedge weights from prior ended 1m forecasts (nearest horizon)
     names = ["raw", "gated", "drift", "flat"]
-    prior = meta[(meta["h"] == h) & (meta["end_date"] <= last_date)].sort_values("origin_date").tail(20)
+    ref_h = h if (meta["h"] == h).any() else 21
+    prior = meta[(meta["h"] == ref_h) & (meta["end_date"] <= last_date)].sort_values("origin_date").tail(20)
     if len(prior) == 0:
         weights = {"raw": 1.0 if neutral else 0.1, "gated": 0.0, "drift": 0.0, "flat": 0.0}
         hedge = gated
@@ -115,7 +121,7 @@ def main():
         "band_vol_p10": bands["vol"][0], "band_vol_p90": bands["vol"][1],
         "band_regime_p10": bands["regime"][0], "band_regime_p90": bands["regime"][1],
     })
-    out.to_csv(OUT / f"v2_forecast_{h}d.csv", index=False)
+    out.to_csv(OUT / f"v2_forecast_{tag}.csv", index=False)
 
     # chart
     hist_tail = nifty.tail(120)
@@ -133,7 +139,7 @@ def main():
     ax.grid(alpha=0.25)
     ax.legend(fontsize=8)
     fig.tight_layout()
-    fig.savefig(OUT / f"v2_forecast_{h}d.png", dpi=150, bbox_inches="tight")
+    fig.savefig(OUT / f"v2_forecast_{tag}.png", dpi=150, bbox_inches="tight")
     plt.close(fig)
 
     # markdown
@@ -167,7 +173,20 @@ def main():
         f"FPI 21d flow z: {last_feat.get('flow_fpi_net_21d_z', np.nan):+.2f}",
         "",
     ]
-    (OUT / f"v2_forecast_{h}d.md").write_text("\n".join(lines), encoding="utf-8")
+    # milestone table for multi-week horizons (month-end points)
+    if h > 21:
+        df_out = out.set_index("date")
+        month_ends = df_out.groupby(df_out.index.to_period("M")).tail(1)
+        lines += ["", "## Month-end path", "",
+                  "| Date | Hedge target | Regime band 10-90% | Vol-scaled band 10-90% |",
+                  "|---|---:|---:|---:|"]
+        for dt, r in month_ends.iterrows():
+            lines.append(
+                f"| {dt.date()} | {r['nifty_v2_hedge']:,.0f} "
+                f"({r['nifty_v2_hedge']/last_close-1:+.2%}) | "
+                f"{r['band_regime_p10']:,.0f} - {r['band_regime_p90']:,.0f} | "
+                f"{r['band_vol_p10']:,.0f} - {r['band_vol_p90']:,.0f} |")
+    (OUT / f"v2_forecast_{tag}.md").write_text("\n".join(lines), encoding="utf-8")
     print(f"V2 {h}d forecast: origin {last_date.date()} close {last_close:.1f}")
     print(f"  hedge end {hedge[-1]:.0f} ({exp_ret:+.2%}); gated {gated[-1]:.0f}; raw {raw[-1]:.0f}")
     print(f"  weights {weights}")
