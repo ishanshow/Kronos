@@ -49,7 +49,20 @@ MAX_LOG_LINES = 500
 
 
 def _now_str() -> str:
-    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    return datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+
+
+def _fmt_dmy(value, with_time: bool = False) -> str | None:
+    """Format a date/datetime as DD/MM/YYYY (optionally HH:MM)."""
+    if value is None:
+        return None
+    try:
+        ts = pd.Timestamp(value)
+        if pd.isna(ts):
+            return None
+        return ts.strftime("%d/%m/%Y %H:%M" if with_time else "%d/%m/%Y")
+    except Exception:
+        return None
 
 
 def _job_public(job: dict | None) -> dict | None:
@@ -176,6 +189,34 @@ def _csv_last_date(path: Path, col: str | None = None) -> str | None:
         return None
 
 
+def _forecast_origin_date(path: Path) -> str | None:
+    """Origin date of a forecast CSV = previous business day before first forecast bar."""
+    try:
+        df = pd.read_csv(path, usecols=["date"])
+        s = pd.to_datetime(df["date"], errors="coerce").dropna()
+        if len(s) == 0:
+            return None
+        first = s.min().normalize()
+        prev = pd.bdate_range(end=first, periods=2)
+        origin = prev[0] if len(prev) >= 2 else first
+        return origin.strftime("%Y-%m-%d")
+    except Exception:
+        return None
+
+
+def _business_days_after(latest: str | None, today) -> int:
+    """Number of weekdays strictly after latest date up to today."""
+    if not latest:
+        return 0
+    try:
+        d = pd.Timestamp(latest).date()
+        if d >= today:
+            return 0
+        return int(len(pd.bdate_range(start=d + pd.Timedelta(days=1), end=today)))
+    except Exception:
+        return 0
+
+
 def _build_status() -> dict:
     meta = {}
     if DATA_PATH.exists():
@@ -184,16 +225,31 @@ def _build_status() -> dict:
         except Exception:
             meta = {}
     sources = []
+    today = datetime.now().date()
 
-    def add(sid, name, latest, path: Path, note=""):
+    def add(sid, name, latest, path: Path, note="", allowed_lag=0):
+        exists = path.exists()
+        updated = _fmt_mtime(path) if exists else None
+        latest_dt = pd.Timestamp(latest).date() if latest else None
+        if latest_dt is not None:
+            days_ago = max(0, int((today - latest_dt).days))
+            bus_days_ago = _business_days_after(latest, today)
+        else:
+            days_ago = None
+            bus_days_ago = None
         sources.append({
             "id": sid, "name": name, "latest": latest,
-            "updated": _fmt_mtime(path) if path.exists() else None,
-            "exists": path.exists(), "note": note,
+            "latest_display": _fmt_dmy(latest),
+            "updated": updated,
+            "updated_display": _fmt_dmy(updated, with_time=True),
+            "exists": exists, "note": note,
+            "days_ago": days_ago, "business_days_ago": bus_days_ago,
+            "allowed_lag": allowed_lag,
         })
 
     p = IMPROVED_DIR / "nifty_daily_extended.csv"
     add("nifty", "Nifty 50 daily prices", _csv_last_date(p), p)
+    nifty_latest = sources[-1]["latest"]
     p = IMPROVED_DIR / "sector_ohlcv" / "banknifty.csv"
     add("sectors", "Sector indices", _csv_last_date(p), p)
     p = IMPROVED_DIR / "macro_closes.csv"
@@ -205,15 +261,34 @@ def _build_status() -> dict:
     p = IMPROVED_DIR / "participant_oi_features.csv"
     add("participant", "Participant-wise OI", _csv_last_date(p), p)
     p = IMPROVED_DIR / "flow_features.csv"
-    add("flows", "FPI / FII-DII flows", _csv_last_date(p), p)
+    add("flows", "FPI / FII-DII flows", _csv_last_date(p), p, allowed_lag=1)
     p = IMPROVED_DIR / "news_daily.csv"
-    add("news", "News headlines & sentiment", _csv_last_date(p), p)
+    add("news", "News headlines & sentiment", _csv_last_date(p), p, allowed_lag=1)
     p = IMPROVED_DIR / "v2" / "live" / "v2_forecast_21d.csv"
-    add("forecast21", "V2 21d forecast", _csv_last_date(p, "date"), p)
+    add("forecast21", "V2 21d forecast", _forecast_origin_date(p), p, note="forecast origin")
     p = IMPROVED_DIR / "v2" / "live" / "v2_forecast_dec_jan.csv"
-    add("forecast30", "V2 30d forecast", _csv_last_date(p, "date"), p)
+    add("forecast30", "V2 30d forecast", _forecast_origin_date(p), p, note="forecast origin")
     p = IMPROVED_DIR / "live" / "forecast_63d.csv"
-    add("forecast63", "63d forecast base path", _csv_last_date(p, "date"), p)
+    add("forecast63", "63d forecast base path", _forecast_origin_date(p), p, note="forecast origin")
+
+    # compute lag vs Nifty + age status/colour class
+    for s in sources:
+        latest = s["latest"]
+        lag_bus = _business_days_after(latest, pd.Timestamp(nifty_latest).date()) if latest and nifty_latest else 0
+        # note: _business_days_after returns weekdays after `latest` up to nifty date
+        s["lag_business_days"] = lag_bus if (latest and nifty_latest and pd.Timestamp(latest).date() < pd.Timestamp(nifty_latest).date()) else 0
+        if not s["exists"] or latest is None:
+            s["status"] = "missing"
+            s["status_label"] = "Missing"
+        else:
+            behind = s["lag_business_days"] > s.get("allowed_lag", 0)
+            age = s["days_ago"] if s["days_ago"] is not None else 999
+            if age <= 1 and not behind:
+                s["status"] = "fresh"; s["status_label"] = "Fresh"
+            elif age <= 3 and not behind:
+                s["status"] = "aging"; s["status_label"] = "Aging"
+            else:
+                s["status"] = "stale"; s["status_label"] = "Stale" + (" · behind Nifty" if behind else "")
 
     with JOBS_LOCK:
         cur = JOBS.get(CURRENT_JOB_ID) if CURRENT_JOB_ID else None
@@ -225,6 +300,9 @@ def _build_status() -> dict:
         "job": job,
         "running": bool(cur and cur.get("status") == "running"),
         "server_time": _now_str(),
+        "server_date_display": today.strftime("%d/%m/%Y"),
+        "nifty_latest": nifty_latest,
+        "nifty_latest_display": _fmt_dmy(nifty_latest),
     }
 
 

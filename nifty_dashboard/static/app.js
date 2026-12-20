@@ -46,15 +46,29 @@ function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 function fmtPrice(v, d = 0) { return v === null || v === undefined || !isFinite(v) ? "—" : nf(v, d); }
 function fmtDateShort(str) {
   const d = new Date(str + "T00:00:00");
-  if (isNaN(d)) return str;
-  const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
-  return `${d.getDate()} ${months[d.getMonth()]}`;
+  if (isNaN(d)) {
+    const m = String(str || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) return `${m[3]}/${m[2]}/${m[1].slice(2)}`;
+    return str;
+  }
+  return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getFullYear()).slice(2)}`;
 }
-function fmtDateMonth(str) {
-  const d = new Date(str + "T00:00:00");
-  if (isNaN(d)) return str;
-  const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
-  return `${months[d.getMonth()]} '${String(d.getFullYear()).slice(2)}`;
+function fmtDMY(value, withTime = false) {
+  if (value === null || value === undefined || value === "") return "—";
+  const str = String(value).trim();
+  if (/^\d{2}\/\d{2}\/\d{4}/.test(str)) return str;
+  const m = str.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}:\d{2})(?::\d{2})?)?/);
+  if (!m) return str;
+  const date = `${m[3]}/${m[2]}/${m[1]}`;
+  return withTime && m[4] ? `${date} ${m[4]}` : date;
+}
+function fmtDMYDateTime(value) {
+  if (value === null || value === undefined || value === "") return "—";
+  const str = String(value).trim();
+  if (/^\d{2}\/\d{2}\/\d{4}/.test(str)) return str;
+  const m = str.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}:\d{2})(?::\d{2})?/);
+  if (!m) return fmtDMY(str);
+  return `${m[3]}/${m[2]}/${m[1]} ${m[4]}`;
 }
 function trendClass(v) { return v > 0.05 ? "good" : v < -0.05 ? "bad" : "muted"; }
 function stateTone(state) {
@@ -260,13 +274,13 @@ function drawFanChart(canvas, hist, paths, opts = {}) {
     const i = Math.round(clamp((mx - pad.l) / (w - pad.l - pad.r) * (labels.length - 1), 0, labels.length - 1));
     if (i <= H - 1) {
       const d = hist[i];
-      return `<strong>${esc(d.date)}</strong><br>Close: <b>${fmtPrice(d.close, 1)}</b>`;
+      return `<strong>${fmtDMY(d.date)}</strong><br>Close: <b>${fmtPrice(d.close, 1)}</b>`;
     }
     const j = i - H;
     if (j < 0 || j >= F) return null;
     const d = paths[j];
     const ret = (d.central / hist[H - 1].close - 1) * 100;
-    return `<strong>${esc(d.date)}</strong> · forecast<br>
+    return `<strong>${fmtDMY(d.date)}</strong> · forecast<br>
       Central: <b>${fmtPrice(d.central, 0)}</b> (${pf(ret, 2, true)})<br>
       10–90%: ${fmtPrice(d.p10, 0)} – ${fmtPrice(d.p90, 0)}<br>
       25–75%: ${fmtPrice(d.p25, 0)} – ${fmtPrice(d.p75, 0)}<br>
@@ -318,7 +332,8 @@ function drawSimpleLines(canvas, cfg) {
   canvas._hover = (mx, my) => {
     if (mx < pad.l - 6 || mx > w - pad.r + 6 || my < pad.t || my > h - pad.b) return null;
     const i = Math.round(clamp((mx - pad.l) / (w - pad.l - pad.r) * (labels.length - 1), 0, labels.length - 1));
-    let html = `<strong>${esc(labels[i])}</strong>`;
+    const lbl = /^\d{4}-\d{2}-\d{2}/.test(String(labels[i])) ? fmtDMY(labels[i]) : labels[i];
+    let html = `<strong>${esc(lbl)}</strong>`;
     series.forEach(s => {
       const v = s.values[i];
       if (v != null && isFinite(v)) html += `<br><span style="color:${s.color || P.accent}">●</span> ${esc(s.name)}: <b>${(cfg.fmtTip || cfg.fmtY || ((x) => nf(x, 2)))(v)}</b>`;
@@ -555,7 +570,7 @@ function drawCaseChart(canvas, c) {
     if (mx < pad.l - 4 || mx > w - pad.r + 4 || my < pad.t || my > h - pad.b) return null;
     const i = Math.round(clamp((mx - pad.l) / (w - pad.l - pad.r) * (labels.length - 1), 0, labels.length - 1));
     const d = series[i];
-    let html = `<strong>${d.date}</strong>`;
+    let html = `<strong>${fmtDMY(d.date)}</strong>`;
     if (d.actual != null) html += `<br>Actual: <b>${fmtPrice(d.actual, 1)}</b>`;
     html += `<br><span style="color:${P.accent}">●</span> V2 hedge: ${fmtPrice(d.hedge, 1)}`;
     html += `<br><span style="color:${P.red}">●</span> Gated: ${fmtPrice(d.gated, 1)}`;
@@ -722,21 +737,30 @@ function renderSyncContent() {
     jobHTML = `<div class="note">No sync job has run in this server session yet. Use <b>Reload</b>, <b>Rebuild from cache</b>, or <b>Refetch live data</b> above.</div>`;
   }
   const sources = st.sources || [];
+  const statusPillMap = { fresh: "green", aging: "amber", stale: "red", missing: "red" };
   const sourceRows = sources.map(s => {
-    const dotCls = !s.exists ? "missing" : s.latest ? "" : "stale";
-    const state = !s.exists ? "missing" : s.latest ? "available" : "stale";
-    return `<tr><td><span class="fresh-dot ${dotCls}"></span>${esc(s.name)}</td>
-      <td class="num">${esc(s.latest || "—")}</td>
-      <td class="num">${esc(s.updated || "—")}</td>
-      <td>${esc(state)}</td></tr>`;
+    const stCls = s.status || (!s.exists ? "missing" : s.latest ? "fresh" : "stale");
+    const daysTxt = s.days_ago != null ? `${s.days_ago} d` : "—";
+    const title = s.latest_display
+      ? `Calendar days ago: ${s.days_ago} · Business days ago: ${s.business_days_ago} · Behind Nifty: ${s.lag_business_days || 0} business day(s)`
+      : "No data cached";
+    const rowCls = stCls === "stale" || stCls === "missing" ? "stale-row" : "";
+    const label = s.status_label || stCls;
+    return `<tr class="${rowCls}">
+      <td><span class="fresh-dot ${esc(stCls)}"></span>${esc(s.name)}${s.note ? ` <span class="muted tiny">(${esc(s.note)})</span>` : ""}</td>
+      <td class="num">${esc(s.latest_display || "—")}</td>
+      <td class="num"><span class="age-badge ${esc(stCls)}" title="${esc(title)}">${esc(daysTxt)}</span></td>
+      <td class="num">${esc(s.updated_display || "—")}</td>
+      <td><span class="pill ${statusPillMap[stCls] || "blue"}">${esc(s.status_label || label)}</span></td>
+    </tr>`;
   }).join("");
   body.innerHTML = `
     <div class="detail-block">
       <div class="detail-label">Current snapshot</div>
       <div class="kv-grid">
-        <div class="kv"><div class="k">Origin date</div><div class="v">${esc(meta.origin_date || S.data.market.origin_date)}</div></div>
+        <div class="kv"><div class="k">Origin date</div><div class="v">${fmtDMY(meta.origin_date || S.data.market.origin_date)}</div></div>
         <div class="kv"><div class="k">Last close</div><div class="v">${fmtPrice(S.data.market.last_close, 0)}</div></div>
-        <div class="kv"><div class="k">Generated at</div><div class="v">${esc(meta.generated_at || "—")}</div></div>
+        <div class="kv"><div class="k">Generated at</div><div class="v">${fmtDMYDateTime(meta.generated_at || "—")}</div></div>
         <div class="kv"><div class="k">Probability mixture</div><div class="v">${(meta.model_weight != null ? meta.model_weight * 100 : 25).toFixed(0)}% model / ${(meta.model_weight != null ? (1 - meta.model_weight) * 100 : 75).toFixed(0)}% climatology</div></div>
       </div>
     </div>
@@ -766,11 +790,17 @@ function renderSyncContent() {
         <span>Data source freshness</span>
         <button class="btn ghost small" data-sync-refresh>↻ Refresh status</button>
       </div>
+      <div class="age-legend">
+        <span class="age-badge fresh">Fresh ≤1 day</span>
+        <span class="age-badge aging">Aging 2–3 days</span>
+        <span class="age-badge stale">Stale ≥4 days / behind Nifty</span>
+      </div>
       <div class="table-wrap"><table class="data-table compact sync-source-table">
-        <thead><tr><th>Source</th><th class="num">Latest data</th><th class="num">Cache updated</th><th>State</th></tr></thead>
-        <tbody>${sourceRows || `<tr><td colspan="4">No source status available</td></tr>`}</tbody>
+        <thead><tr><th>Source</th><th class="num">Latest data</th><th class="num">Days ago</th><th class="num">Cache updated</th><th>State</th></tr></thead>
+        <tbody>${sourceRows || `<tr><td colspan="5">No source status available</td></tr>`}</tbody>
       </table></div>
-      <div class="small muted" style="margin-top:8px">Server time: ${esc(st.server_time || "—")} · Data are EOD/cached; last column shows the date of the cached data, not live intraday prices.</div>
+      <div class="small muted" style="margin-top:8px">Dates shown as <b>DD/MM/YYYY</b> · Server time: ${esc(st.server_time || "—")}<br>
+      Days ago = calendar days from today to latest cached data date; colour also accounts for weekends and lag behind the latest Nifty data date. Data are EOD/cached, not live intraday prices.</div>
     </div>`;
   const logEl = $("#jobLog");
   if (logEl) logEl.scrollTop = logEl.scrollHeight;
@@ -929,7 +959,7 @@ function renderOverview() {
         <div class="hero-top">
           <div class="hero-horizon">
             <div class="hero-label">Probabilistic outlook · ${esc(h.label)}</div>
-            <div class="selector-row">${horizonSegmented()}<span class="pill blue">${esc(h.end_date)}</span></div>
+            <div class="selector-row">${horizonSegmented()}<span class="pill blue">${fmtDMY(h.end_date)}</span></div>
           </div>
           <div class="card-actions">${infoBtn("forecast_engine")}</div>
         </div>
@@ -963,7 +993,7 @@ function renderOverview() {
 
       <div class="stack">
         <section class="card">
-          <div class="card-head"><div><h3 class="card-title">Market pulse</h3><div class="card-sub">Origin ${esc(m.origin_date)} · ${esc(m.regime)} regime · trend ${pf(m.trend_dist_pct, 1, true)} vs 200-DMA</div></div>${infoBtn("regime_trend")}</div>
+          <div class="card-head"><div><h3 class="card-title">Market pulse</h3><div class="card-sub">Origin ${fmtDMY(m.origin_date)} · ${esc(m.regime)} regime · trend ${pf(m.trend_dist_pct, 1, true)} vs 200-DMA</div></div>${infoBtn("regime_trend")}</div>
           <div class="metric-grid">
             ${detailCard("Nifty 50", fmtPrice(m.last_close, 0), `${pf(m.change_pct, 2, true)} · ${fmtPrice(m.change_pts, 0)} pts`, null)}
             ${detailCard("RSI (14)", fnum(m.rsi14, 1), m.rsi14 > 70 ? "Overbought" : m.rsi14 < 30 ? "Oversold" : "Neutral zone", "signal_rsi14")}
@@ -1007,10 +1037,10 @@ function renderOverview() {
 
     <div class="grid grid-2">
       <section class="card">
-        <div class="card-head"><div><h3 class="card-title">Latest headlines</h3><div class="card-sub">${D.news.summary.recent_count || 0} recent headlines · mean sentiment ${fnum(D.news.summary.recent_mean_sentiment, 2)}</div></div><button class="btn ghost small" data-goto="news">News &amp; events →</button></div>
+        <div class="card-head"><div><h3 class="card-title">Latest headlines</h3><div class="card-sub">${D.news.summary.recent_count || 0} recent headlines · mean sentiment ${fnum(D.news.summary.recent_mean_sentiment, 2)} · latest ${fmtDMY(D.news.summary.latest_date)}</div></div><button class="btn ghost small" data-goto="news">News &amp; events →</button></div>
         <div class="news-list">${newsPreview.map(n => `<div class="news-item" style="grid-template-columns:56px 1fr">
           <div class="news-sent ${n.sent_norm > 0.05 ? "pos" : n.sent_norm < -0.05 ? "neg" : "neu"}">${n.sent_norm > 0 ? "+" : ""}${fnum(n.sent_norm, 2)}</div>
-          <div><div class="news-title">${esc(n.title)}</div><div class="news-meta"><span>${esc(n.date)}</span><span>·</span><span>${esc(n.source)}</span></div></div></div>`).join("") || note("No headlines available.")}</div>
+          <div><div class="news-title">${esc(n.title)}</div><div class="news-meta"><span>${fmtDMY(n.date)}</span><span>·</span><span>${esc(n.source)}</span></div></div></div>`).join("") || note("No headlines available.")}</div>
       </section>
       <section class="card">
         <div class="card-head"><div><h3 class="card-title">Options &amp; positioning snapshot</h3><div class="card-sub">Nearest expiry ${esc(D.options.near_expiry || "—")} · ${fnum(opt.near_days, 0)} days</div></div><button class="btn ghost small" data-goto="derivatives">Derivatives →</button></div>
@@ -1042,7 +1072,7 @@ function renderForecast() {
         <div class="hero-horizon"><div class="hero-label">Horizon & distribution</div>${horizonSegmented()}</div>
         <div class="card-actions">${infoBtn("forecast_engine")}</div>
       </div>
-      <div class="small muted" style="margin-top:8px">${esc(h.label)} · origin ${esc(h.origin_date)} at ${fmtPrice(h.origin_close, 0)} → end ${esc(h.end_date)} · ${esc(h.model_note)}</div>
+      <div class="small muted" style="margin-top:8px">${esc(h.label)} · origin ${fmtDMY(h.origin_date)} at ${fmtPrice(h.origin_close, 0)} → end ${fmtDMY(h.end_date)} · ${esc(h.model_note)}</div>
     </div>
     <div class="grid grid-2">
       <section class="card">
@@ -1098,7 +1128,7 @@ function renderForecast() {
       <div class="card-head"><div><h3 class="card-title">Full path table</h3><div class="card-sub">Click to inspect every forecast date and quantile</div></div></div>
       <details class="collapsible"><summary>Show ${h.paths.length} forecast path rows</summary><div class="collapsible-body">
         <div class="table-wrap" style="max-height:360px;overflow:auto"><table class="data-table"><thead><tr><th>Date</th><th class="num">Central</th><th class="num">p05</th><th class="num">p10</th><th class="num">p25</th><th class="num">p50</th><th class="num">p75</th><th class="num">p90</th><th class="num">p95</th></tr></thead><tbody>
-          ${h.paths.map(p => `<tr><td>${esc(p.date)}</td><td class="num"><b>${fmtPrice(p.central, 0)}</b></td>${["p05","p10","p25","p50","p75","p90","p95"].map(k => `<td class="num">${fmtPrice(p[k], 0)}</td>`).join("")}</tr>`).join("")}
+          ${h.paths.map(p => `<tr><td>${fmtDMY(p.date)}</td><td class="num"><b>${fmtPrice(p.central, 0)}</b></td>${["p05","p10","p25","p50","p75","p90","p95"].map(k => `<td class="num">${fmtPrice(p[k], 0)}</td>`).join("")}</tr>`).join("")}
         </tbody></table></div>
       </div></details>
     </section>
@@ -1333,7 +1363,7 @@ function renderNewsList() {
     <div class="news-sent ${n.sent_norm > 0.05 ? "pos" : n.sent_norm < -0.05 ? "neg" : "neu"}">${n.sent_norm > 0 ? "+" : ""}${fnum(n.sent_norm, 2)}</div>
     <div>
       ${n.link ? `<a class="news-title" href="${esc(n.link)}" target="_blank" rel="noopener">${esc(n.title)}</a>` : `<div class="news-title">${esc(n.title)}</div>`}
-      <div class="news-meta"><span>${esc(n.date)}</span><span>·</span><span>${esc(n.source)}</span>${(n.events || []).map(e => `<span class="news-tag">${esc(e.replace("ev_", "").replace(/_/g, " "))}</span>`).join("")}</div>
+      <div class="news-meta"><span>${fmtDMY(n.date)}</span><span>·</span><span>${esc(n.source)}</span>${(n.events || []).map(e => `<span class="news-tag">${esc(e.replace("ev_", "").replace(/_/g, " "))}</span>`).join("")}</div>
     </div>
     <span class="pill ${n.sent_norm > 0.05 ? "green" : n.sent_norm < -0.05 ? "red" : "blue"}">${n.sent_norm > 0.05 ? "Positive" : n.sent_norm < -0.05 ? "Negative" : "Neutral"}</span>
   </div>`).join("") || note("No headlines match this filter.");
@@ -1353,7 +1383,7 @@ function renderNews() {
         <div class="hero-main" style="grid-template-columns:130px 1fr;margin-top:6px">
           ${gaugeHTML(clamp(((sum.recent_mean_sentiment || 0) + 1) * 50, 0, 100), "Sentiment index", (sum.recent_mean_sentiment || 0) >= 0 ? "var(--green)" : "var(--red)")}
           <div class="stat-strip" style="grid-template-columns:1fr">
-            ${statBox("Recent mean score", fnum(sum.recent_mean_sentiment, 3), `${sum.recent_count || 0} headlines · latest ${sum.latest_date || "—"}`)}
+            ${statBox("Recent mean score", fnum(sum.recent_mean_sentiment, 3), `${sum.recent_count || 0} headlines · latest ${fmtDMY(sum.latest_date)}`)}
             ${statBox("Positive / negative share", `${fnum(sum.positive_share, 1)}% / ${fnum(sum.negative_share, 1)}%`, "of all scored headlines")}
           </div>
         </div>
@@ -1550,7 +1580,7 @@ function renderMethodology() {
     <section class="card">
       <div class="card-head"><div><h3 class="card-title">Data sources &amp; coverage</h3><div class="card-sub">Everything in the dashboard is cached locally; rebuild with <code>python nifty_v2_prepare.py</code> + <code>python -m nifty_dashboard.build_data</code></div></div></div>
       <div class="table-wrap"><table class="data-table"><thead><tr><th>Dataset</th><th>Source / vendor</th><th>Cadence</th><th>Latest</th><th>Coverage / notes</th><th>Used for</th></tr></thead><tbody>
-        ${D.data_sources.map(s => `<tr><td><b>${esc(s.name)}</b></td><td class="wrap">${esc(s.vendor)}</td><td>${esc(s.cadence)}</td><td>${esc(s.latest)}</td><td class="wrap">${esc(s.coverage)}</td><td class="wrap">${esc(s.used_for)}</td></tr>`).join("")}
+        ${D.data_sources.map(s => `<tr><td><b>${esc(s.name)}</b></td><td class="wrap">${esc(s.vendor)}</td><td>${esc(s.cadence)}</td><td>${fmtDMY(s.latest)}</td><td class="wrap">${esc(s.coverage)}</td><td class="wrap">${esc(s.used_for)}</td></tr>`).join("")}
       </tbody></table></div>
     </section>
     <section class="card">
@@ -1594,9 +1624,9 @@ function renderTopbar() {
   const reg = $("#topRegime");
   reg.textContent = `${m.regime.toUpperCase()} · ${pf(m.trend_dist_pct, 1, true)} vs 200DMA`;
   reg.className = "regime-pill " + m.regime;
-  $("#sideOrigin").textContent = `${m.origin_date} · ${fmtPrice(m.last_close, 0)}`;
-  $("#sideUpdated").textContent = `Updated ${D.meta.generated_at}`;
-  $("#footStamp").textContent = D.meta.generated_at;
+  $("#sideOrigin").textContent = `${fmtDMY(m.origin_date)} · ${fmtPrice(m.last_close, 0)}`;
+  $("#sideUpdated").textContent = `Updated ${fmtDMYDateTime(D.meta.generated_at)}`;
+  $("#footStamp").textContent = fmtDMYDateTime(D.meta.generated_at);
 }
 function showToast(msg) {
   const t = $("#toast"); t.textContent = msg; t.classList.add("show");

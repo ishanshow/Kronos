@@ -498,9 +498,25 @@ details.collapsible .collapsible-body { padding: 2px 15px 15px; }
 .job-log .ok { color: var(--green); }
 .sync-source-table td, .sync-source-table th { padding: 6px 7px; font-size: 10.5px; }
 .sync-source-table { min-width: 0; }
-.fresh-dot { width: 7px; height: 7px; display: inline-block; border-radius: 50%; background: var(--green); margin-right: 5px; }
-.fresh-dot.stale { background: var(--amber); }
-.fresh-dot.missing { background: var(--red); }
+.fresh-dot { width: 7px; height: 7px; display: inline-block; border-radius: 50%; background: var(--green); margin-right: 6px; flex: 0 0 7px; }
+.fresh-dot.fresh { background: var(--green); box-shadow: 0 0 0 3px rgba(52,211,153,.12); }
+.fresh-dot.aging { background: var(--amber); box-shadow: 0 0 0 3px rgba(251,191,36,.12); }
+.fresh-dot.stale { background: var(--red); box-shadow: 0 0 0 3px rgba(251,113,133,.13); }
+.fresh-dot.missing { background: var(--faint); }
+.age-badge {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 44px;
+  padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 760;
+  border: 1px solid transparent; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.age-badge.fresh { color: var(--green); background: rgba(52,211,153,.11); border-color: rgba(52,211,153,.30); }
+.age-badge.aging { color: var(--amber); background: rgba(251,191,36,.11); border-color: rgba(251,191,36,.30); }
+.age-badge.stale { color: var(--red); background: rgba(251,113,133,.11); border-color: rgba(251,113,133,.32); }
+.age-badge.missing { color: var(--muted); background: var(--surface-2); border-color: var(--border); }
+.age-legend { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.age-legend .age-badge { min-width: 0; font-weight: 650; }
+.sync-source-table tr.stale-row td { background: rgba(251,113,133,.055) !important; }
+.sync-source-table td { vertical-align: middle; }
+.sync-source-table td:first-child { white-space: normal; min-width: 120px; }
 
 /* responsive */
 @media (max-width: 1180px) {
