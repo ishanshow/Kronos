@@ -95,5 +95,6 @@ nifty_analysis/improved/v2_explore*
 nifty_analysis/improved/v2_models*
 nifty_analysis/improved/v2_hedge*
 nifty_analysis/improved/v2_feature_ic*
+nifty_analysis/improved/dashboard_*.png
 finetune_csv/pretrained/
 finetune_csv/finetuned/

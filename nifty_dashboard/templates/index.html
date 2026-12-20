@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Kronos · Nifty Intelligence</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <div id="loading" class="loading-screen">
+      <div class="loader-mark">
+        <svg viewBox="0 0 64 64" width="54" height="54"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#60a5fa"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="rgba(255,255,255,.04)"/><path d="M10 40 L22 28 L30 35 L42 18 L54 26" fill="none" stroke="url(#lg)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </div>
+      <div class="loading-title">Kronos Nifty Intelligence</div>
+      <div class="loading-sub">Loading probabilistic outlook, positioning &amp; evidence…</div>
+      <div class="loading-bar"><span></span></div>
+    </div>
+
+    <div id="errorScreen" class="error-screen hidden">
+      <h2>Could not load dashboard data</h2>
+      <p id="errorText"></p>
+      <code>python -m nifty_dashboard.build_data</code>
+    </div>
+
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-mark">
+          <svg viewBox="0 0 64 64" width="34" height="34"><defs><linearGradient id="bg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#60a5fa"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="rgba(79,209,197,.10)"/><path d="M10 40 L22 28 L30 35 L42 18 L54 26" fill="none" stroke="url(#bg1)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <div>
+          <div class="brand-name">Kronos</div>
+          <div class="brand-sub">Nifty Intelligence</div>
+        </div>
+      </div>
+
+      <nav class="nav" id="nav">
+        <button class="nav-item active" data-view="overview">
+          <span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/></svg></span>
+          <span>Overview</span>
+        </button>
+        <button class="nav-item" data-view="forecast">
+          <span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M3 17l5-5 4 4 7-8 2 2V3h-7l2 2-6.5 7.5L5 9l-2 2v6z"/></svg></span>
+          <span>Probabilistic outlook</span>
+        </button>
+        <button class="nav-item" data-view="signals">
+          <span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M4 19h16v2H4zM5 16l4-7 3 4 4-9 3 5v7h-2V7.8l-1.4-2.3-4 9-3-4-2.3 4H5v1.5z"/></svg></span>
+          <span>Signals &amp; evidence</span>
+        </button>
+        <button class="nav-item" data-view="derivatives">
+          <span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M3 5h18v2H3zm0 6h18v2H3zm0 6h18v2H3zM7 3h2v18H7zm8 0h2v18h-2z"/></svg></span>
+          <span>Options &amp; F&amp;O</span>
+        </button>
+        <button class="nav-item" data-view="breadth">
+          <span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M4 20V10h4v10H4zm6 0V4h4v16h-4zm6 0v-7h4v7h-4z"/></svg></span>
+          <span>Breadth &amp; macro</span>
+        </button>
+        <button class="nav-item" data-view="news">
+          <span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4V4zm2 2v12h12V6H6zm2 2h8v2H8V8zm0 4h8v2H8v-2zm0 4h5v2H8v-2z"/></svg></span>
+          <span>News &amp; events</span>
+        </button>
+        <button class="nav-item" data-view="backtest">
+          <span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M4 19h16v2H4zM6 10h3v7H6zm5-5h3v12h-3zm5 3h3v9h-3z"/></svg></span>
+          <span>Backtest &amp; calibration</span>
+        </button>
+        <button class="nav-item" data-view="methodology">
+          <span class="nav-ico"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg></span>
+          <span>Methodology &amp; data</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="sidebar-card">
+          <div class="sidebar-card-title">Data origin</div>
+          <div id="sideOrigin">—</div>
+          <div class="muted small" id="sideUpdated">—</div>
+        </div>
+        <div class="disclaimer-mini">Research &amp; education only. Not investment advice.</div>
+      </div>
+    </aside>
+
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="menuBtn" class="icon-btn mobile-only" aria-label="Menu">
+            <svg viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+          </button>
+          <div>
+            <div class="page-eyebrow" id="eyebrow">Nifty 50 · Probabilistic research desk</div>
+            <h1 class="page-title" id="pageTitle">Overview</h1>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <div class="ticker-pill" id="tickerPill">
+            <span class="live-dot"></span>
+            <span class="ticker-name">NIFTY 50</span>
+            <strong id="topClose">—</strong>
+            <span id="topChange" class="ticker-chg">—</span>
+          </div>
+          <div class="regime-pill" id="topRegime">—</div>
+          <button id="detailsBtn" class="btn ghost small" title="Open glossary & methodology">
+            <svg viewBox="0 0 24 24" width="15" height="15"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z" fill="currentColor"/></svg>
+            <span class="btn-label">Details</span>
+          </button>
+          <button id="refreshBtn" class="icon-btn" title="Reload data">
+            <svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.95 7.95 0 0012 4a8 8 0 108 8h-2a6 6 0 11-1.76-4.24L14 10h6V4l-2.35 2.35z" fill="currentColor"/></svg>
+          </button>
+          <button id="themeToggle" class="icon-btn" title="Toggle theme">
+            <svg id="themeIcon" viewBox="0 0 24 24"><path d="M12 3a9 9 0 109 9c0-.46-.04-.92-.1-1.36A6.5 6.5 0 0112 3z" fill="currentColor"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <main id="content" class="content">
+        <section class="view active" id="view-overview"></section>
+        <section class="view" id="view-forecast"></section>
+        <section class="view" id="view-signals"></section>
+        <section class="view" id="view-derivatives"></section>
+        <section class="view" id="view-breadth"></section>
+        <section class="view" id="view-news"></section>
+        <section class="view" id="view-backtest"></section>
+        <section class="view" id="view-methodology"></section>
+        <footer class="page-footer">
+          <span>Kronos Nifty Intelligence · probabilistic research dashboard</span>
+          <span class="muted">Generated <span id="footStamp">—</span> · Not investment advice</span>
+        </footer>
+      </main>
+    </div>
+  </div>
+
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+  <aside class="drawer" id="drawer" aria-hidden="true">
+    <div class="drawer-head">
+      <div>
+        <div class="drawer-eyebrow" id="drawerEyebrow">Details</div>
+        <h2 id="drawerTitle">—</h2>
+      </div>
+      <button class="icon-btn" id="drawerClose" aria-label="Close">
+        <svg viewBox="0 0 24 24"><path d="M18.3 5.71L12 12l6.3 6.29-1.41 1.42L10.59 13.4 4.3 19.71 2.88 18.3 9.17 12 2.88 5.71 4.3 4.29l6.29 6.3 6.3-6.3z" fill="currentColor"/></svg>
+      </button>
+    </div>
+    <div class="drawer-body" id="drawerBody"></div>
+  </aside>
+
+  <div class="chart-tooltip" id="chartTooltip"></div>
+  <div class="toast" id="toast"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
