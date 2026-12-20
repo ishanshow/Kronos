@@ -27,6 +27,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+IMPROVED_DIR = ROOT / "nifty_analysis" / "improved"
 
 
 def step(n: int, total: int, label: str):
@@ -96,10 +97,101 @@ def refresh_news(nifty: pd.DataFrame) -> tuple[int, int]:
     return len(rescored), n_live
 
 
+SOURCE_LABELS = {
+    "nifty": "Nifty 50 daily prices",
+    "sectors": "Sector indices",
+    "macro": "Macro / cross-asset",
+    "breadth": "Breadth & constituents",
+    "options": "Options / F&O bhavcopy",
+    "participant": "Participant-wise OI",
+    "flows": "FPI / FII-DII flows",
+    "news": "News headlines & sentiment",
+    "forecast21": "V2 21d forecast",
+    "forecast30": "V2 30d forecast",
+    "forecast63": "63d forecast base path",
+}
+
+
 def mode_rebuild():
     step(1, 1, "Rebuilding dashboard from local caches")
     from nifty_dashboard.build_data import main as build_dashboard
     build_dashboard()
+
+
+def mode_source(source: str):
+    """Refresh one individual data or forecast source, then rebuild the dashboard."""
+    if source not in SOURCE_LABELS:
+        raise ValueError(f"Unknown source: {source}")
+    total = 2
+    step(1, total, f"Refreshing {SOURCE_LABELS[source]}")
+    from nifty_improve.data import build_macro_data, build_sector_data, load_nifty_daily
+
+    if source == "nifty":
+        nifty = load_nifty_daily(extended=True, refresh=True)
+        print(f"Nifty latest: {nifty.index[-1].date()} close {float(nifty['close'].iloc[-1]):,.2f}", flush=True)
+        # warn if forecast caches now lag the new Nifty date
+        try:
+            from nifty_dashboard.build_data import _forecast_origin
+            for p, label in [
+                (IMPROVED_DIR / "v2" / "live" / "v2_forecast_21d.csv", "21d forecast"),
+                (IMPROVED_DIR / "v2" / "live" / "v2_forecast_dec_jan.csv", "30d forecast"),
+                (IMPROVED_DIR / "live" / "forecast_63d.csv", "63d forecast"),
+            ]:
+                if p.exists():
+                    dfp = pd.read_csv(p, parse_dates=["date"])
+                    org = _forecast_origin(pd.DatetimeIndex(dfp["date"]), nifty.index[-1])
+                    if org < nifty.index[-1]:
+                        print(f"WARN: {label} origin {org.date()} is behind Nifty latest "
+                              f"{nifty.index[-1].date()} — refresh the forecast source(s) too.", flush=True)
+        except Exception as exc:
+            print(f"WARN: could not check forecast origin lag: {exc}", flush=True)
+    else:
+        nifty = load_nifty_daily(extended=True)
+        if source == "sectors":
+            sectors = build_sector_data(refresh=True)
+            print(f"Sectors refreshed: {len(sectors)} indices", flush=True)
+        elif source == "macro":
+            macro = build_macro_data(refresh=True)
+            print(f"Macro refreshed: {macro.shape}", flush=True)
+        elif source == "breadth":
+            from nifty_improve.breadth import build_breadth_features
+            b = build_breadth_features(nifty["close"], refresh=True)
+            print(f"Breadth refreshed: {b.shape}", flush=True)
+        elif source == "options":
+            from nifty_improve.derivatives import build_derivatives_features
+            latest = list(nifty.index[-3:])
+            recent = list(nifty.index[-60:])
+            build_derivatives_features(latest, nifty, refresh=True, max_workers=4)
+            build_derivatives_features(recent, nifty, refresh=False, max_workers=8)
+            print(f"Options/futures features refreshed through {nifty.index[-1].date()}", flush=True)
+        elif source == "participant":
+            from nifty_improve.derivatives import build_participant_features
+            p = build_participant_features([nifty.index[-1]], nifty.index, refresh=True, max_workers=4)
+            print(f"Participant OI refreshed; rows in feature cache: {len(p)}", flush=True)
+        elif source == "flows":
+            from nifty_improve.derivatives import build_flow_features
+            f = build_flow_features(refresh=True)
+            print(f"Flows refreshed: {f.shape[0]} daily rows", flush=True)
+        elif source == "news":
+            n_total, n_live = refresh_news(nifty)
+            print(f"News refreshed: {n_live} live items merged; total archive {n_total} headlines", flush=True)
+        elif source == "forecast21":
+            run_script([sys.executable, str(ROOT / "nifty_v2_live_forecast.py"),
+                        "--horizon", "21"], "21-day V2 live forecast")
+        elif source == "forecast30":
+            run_script([sys.executable, str(ROOT / "nifty_v2_live_forecast.py"),
+                        "--horizon", "30", "--tag", "dec_jan"], "30-day V2 live forecast")
+        elif source == "forecast63":
+            run_script([sys.executable, str(ROOT / "nifty_live_forecast.py"),
+                        "--horizon", "63", "--no-live-news"], "63-day live forecast")
+    step(2, total, "Rebuilding dashboard dataset")
+    from nifty_dashboard.build_data import main as build_dashboard
+    try:
+        build_dashboard()
+    except Exception:
+        traceback.print_exc()
+        raise
+    print(f"Source refresh ({SOURCE_LABELS[source]}) completed successfully.", flush=True)
 
 
 def mode_refetch():
@@ -187,12 +279,17 @@ def mode_refetch():
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", required=True, choices=["rebuild", "refetch"])
+    parser.add_argument("--mode", required=True, choices=["rebuild", "refetch", "source"])
+    parser.add_argument("--source", default=None)
     args = parser.parse_args()
     t0 = time.time()
     try:
         if args.mode == "rebuild":
             mode_rebuild()
+        elif args.mode == "source":
+            if not args.source:
+                raise ValueError("--source is required for mode=source")
+            mode_source(args.source)
         else:
             mode_refetch()
         print(f"DONE in {time.time()-t0:.1f}s", flush=True)

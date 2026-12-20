@@ -25,6 +25,19 @@ const S = {
 };
 const CHART_FNS = {};
 let chartHoverBound = null;
+const SOURCE_LABELS = {
+  nifty: "Nifty 50 daily prices",
+  sectors: "Sector indices",
+  macro: "Macro / cross-asset",
+  breadth: "Breadth & constituents",
+  options: "Options / F&O bhavcopy",
+  participant: "Participant-wise OI",
+  flows: "FPI / FII-DII flows",
+  news: "News headlines & sentiment",
+  forecast21: "V2 21d forecast",
+  forecast30: "V2 30d forecast",
+  forecast63: "63d forecast base path",
+};
 
 /* ---------------- basic helpers ---------------- */
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -722,7 +735,11 @@ function renderSyncContent() {
   let jobHTML = "";
   if (job) {
     const pct = clamp(Number(job.progress) || 0, 0, 100);
-    const modeLabel = job.mode === "refetch" ? "Refetch live data + forecasts" : "Rebuild from cache";
+    const modeLabel = job.mode === "refetch"
+      ? "Refetch live data + forecasts"
+      : job.mode === "source"
+        ? `Refresh source: ${SOURCE_LABELS[job.source] || job.source}`
+        : "Rebuild from cache";
     jobHTML = `
       <div class="detail-block">
         <div class="sync-action-top" style="margin-bottom:6px"><span>${esc(modeLabel)} ${statusPill}</span>
@@ -752,6 +769,7 @@ function renderSyncContent() {
       <td class="num"><span class="age-badge ${esc(stCls)}" title="${esc(title)}">${esc(daysTxt)}</span></td>
       <td class="num">${esc(s.updated_display || "—")}</td>
       <td><span class="pill ${statusPillMap[stCls] || "blue"}">${esc(s.status_label || label)}</span></td>
+      <td><button class="btn ghost small source-refresh-btn" data-sync-source="${esc(s.id)}" ${disabled} title="Refresh ${esc(s.name)} only, then rebuild the dashboard">↻ Refresh</button></td>
     </tr>`;
   }).join("");
   body.innerHTML = `
@@ -796,10 +814,11 @@ function renderSyncContent() {
         <span class="age-badge stale">Stale ≥4 days / behind Nifty</span>
       </div>
       <div class="table-wrap"><table class="data-table compact sync-source-table">
-        <thead><tr><th>Source</th><th class="num">Latest data</th><th class="num">Days ago</th><th class="num">Cache updated</th><th>State</th></tr></thead>
-        <tbody>${sourceRows || `<tr><td colspan="5">No source status available</td></tr>`}</tbody>
+        <thead><tr><th>Source</th><th class="num">Latest data</th><th class="num">Days ago</th><th class="num">Cache updated</th><th>State</th><th>Action</th></tr></thead>
+        <tbody>${sourceRows || `<tr><td colspan="6">No source status available</td></tr>`}</tbody>
       </table></div>
       <div class="small muted" style="margin-top:8px">Dates shown as <b>DD/MM/YYYY</b> · Server time: ${esc(st.server_time || "—")}<br>
+      Each row has its own <b>Refresh</b> button — refresh one source independently, then the dashboard rebuilds automatically. Forecast rows are separate sources. After Nifty updates to a new session, refresh forecast sources too.<br>
       Days ago = calendar days from today to latest cached data date; colour also accounts for weekends and lag behind the latest Nifty data date. Data are EOD/cached, not live intraday prices.</div>
     </div>`;
   const logEl = $("#jobLog");
@@ -810,7 +829,8 @@ function updateJobTopbar(job) {
   const running = !!(job && job.status === "running");
   if (running) {
     pill.classList.remove("hidden");
-    $("#syncStateText").textContent = `${job.mode === "refetch" ? "Refetching" : "Rebuilding"} ${Math.round(job.progress || 0)}%`;
+    const label = job.mode === "source" ? `Refreshing ${job.source || "source"}` : job.mode === "refetch" ? "Refetching" : "Rebuilding";
+    $("#syncStateText").textContent = `${label} ${Math.round(job.progress || 0)}%`;
     btn.classList.add("spinning");
   } else {
     pill.classList.add("hidden");
@@ -840,7 +860,12 @@ function applyJob(job) {
   }
 }
 async function onJobSuccess(job) {
-  showToast(job.mode === "refetch" ? "Refetch complete — live data & forecasts updated" : "Dashboard rebuilt from cache");
+  const msg = job.mode === "refetch"
+    ? "Refetch complete — live data & forecasts updated"
+    : job.mode === "source"
+      ? `Refreshed ${SOURCE_LABELS[job.source] || job.source} — dashboard updated`
+      : "Dashboard rebuilt from cache";
+  showToast(msg);
   try { await loadData(); } catch (e) { showToast("Reload after job failed: " + e.message); }
   await refreshSyncView();
 }
@@ -870,6 +895,26 @@ function startSyncPolling() {
 }
 function stopSyncPolling() {
   if (S.pollTimer) { clearInterval(S.pollTimer); S.pollTimer = null; }
+}
+async function triggerSourceRefresh(source) {
+  const label = SOURCE_LABELS[source] || source;
+  try {
+    const r = await fetch("/api/jobs", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "source", source }),
+    });
+    const payload = await r.json();
+    if (!r.ok) {
+      if (payload.job) applyJob(payload.job);
+      showToast(payload.error || `Could not start refresh for ${label}`);
+      await refreshSyncView();
+      return;
+    }
+    applyJob(payload);
+    showToast(`Refreshing ${label}…`);
+    startSyncPolling();
+    if (S.drawerMode === "sync") renderSyncContent();
+  } catch (e) { showToast("Failed to start source refresh: " + e.message); }
 }
 async function triggerSyncAction(mode) {
   if (mode === "reload") {
@@ -1670,7 +1715,9 @@ function bindEvents() {
     const nfBtn = t.closest("[data-news-filter]");
     const more = t.closest("[data-news-more]");
     const syncAction = t.closest("[data-sync-action]");
+    const syncSource = t.closest("[data-sync-source]");
     const syncRefresh = t.closest("[data-sync-refresh]");
+    if (syncSource) { triggerSourceRefresh(syncSource.dataset.syncSource); return; }
     if (syncAction) { triggerSyncAction(syncAction.dataset.syncAction); return; }
     if (syncRefresh) { refreshSyncView(); showToast("Status refreshed"); return; }
     if (goto) { switchView(goto.dataset.goto); return; }

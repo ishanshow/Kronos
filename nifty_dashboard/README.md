@@ -56,8 +56,9 @@ Rebuild the dataset after refreshing underlying data/models:
   - **Rebuild dashboard from local caches** — runs `build_data` server-side (~5–15s), no network or forecast rerun.
   - **Refetch live data + rerun forecasts** — refreshes Nifty/sector/macro/breadth, NSE option bhavcopy, participant OI, FPI/FII-DII flows, live RSS news; reruns 21d/30d/63d Kronos forecasts; rebuilds dashboard. Runs as a background job with live progress bar, job log, and auto-reload on completion (~1–3 min, needs internet + GPU/CPU inference). Source freshness table shows latest data date and cache update time for each dataset.
   - Freshness table uses **DD/MM/YYYY** dates with a **Days ago** column (calendar days from today) and colour markings: green **Fresh** (≤1 day), amber **Aging** (2–3 days), red **Stale** (≥4 days or behind latest Nifty data), grey **Missing**. Hover the days-ago badge for business-day age and lag vs Nifty.
+  - **Per-source Refresh buttons**: every row in the freshness table has its own **↻ Refresh** button (Nifty prices, sectors, macro, breadth, options bhavcopy, participant OI, flows, news, and each of the 21d/30d/63d forecasts). Refreshing one source runs only that source's fetch/forecast job and then rebuilds the dashboard; all other sources are untouched and remain visible as stale/fresh. Forecast origins are tracked independently, and Nifty refresh warns when forecast sources now lag behind.
   - Background job survives closing the drawer; the top bar shows sync progress; page reload detects a running job from the server.
-- **API endpoints**: `GET /api/data`, `GET /api/status`, `POST /api/jobs` (`{"mode":"rebuild"|"refetch"}`), `GET /api/jobs/current`, `GET /api/jobs/<id>`, `POST /api/refresh` (alias).
+- **API endpoints**: `GET /api/data`, `GET /api/status`, `POST /api/jobs` (`{"mode":"rebuild"|"refetch"}` or `{"mode":"source","source":"macro"}`), `GET /api/jobs/current`, `GET /api/jobs/<id>`, `POST /api/refresh` (alias with optional `source`).
 - Responsive layout for desktop and mobile.
 
 ## Notes

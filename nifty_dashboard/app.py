@@ -46,6 +46,10 @@ JOB_ORDER: list[str] = []
 CURRENT_JOB_ID: str | None = None
 JOBS_LOCK = threading.Lock()
 MAX_LOG_LINES = 500
+ALLOWED_SOURCES = {
+    "nifty", "sectors", "macro", "breadth", "options", "participant",
+    "flows", "news", "forecast21", "forecast30", "forecast63",
+}
 
 
 def _now_str() -> str:
@@ -73,12 +77,14 @@ def _job_public(job: dict | None) -> dict | None:
     return out
 
 
-def _run_job(job_id: str, mode: str):
+def _run_job(job_id: str, mode: str, source: str | None = None):
     global CURRENT_JOB_ID
     env = os.environ.copy()
     existing = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = str(ROOT_DIR) + (os.pathsep + existing if existing else "")
     cmd = [sys.executable, "-m", "nifty_dashboard.refresh_job", "--mode", mode]
+    if source:
+        cmd += ["--source", source]
     try:
         proc = subprocess.Popen(
             cmd, cwd=str(ROOT_DIR), env=env, stdout=subprocess.PIPE,
@@ -137,19 +143,24 @@ def _run_job(job_id: str, mode: str):
             CURRENT_JOB_ID = None
 
 
-def _start_job(mode: str) -> tuple[dict, int]:
+def _start_job(mode: str, source: str | None = None) -> tuple[dict, int]:
     global CURRENT_JOB_ID
-    if mode not in ("rebuild", "refetch"):
-        return {"error": f"Unknown mode {mode!r}; use 'rebuild' or 'refetch'"}, 400
+    if mode not in ("rebuild", "refetch", "source"):
+        return {"error": f"Unknown mode {mode!r}; use 'rebuild', 'refetch' or 'source'"}, 400
+    if mode == "source":
+        if not source or source not in ALLOWED_SOURCES:
+            return {"error": f"Unknown or missing source {source!r}; choose one of {sorted(ALLOWED_SOURCES)}"}, 400
+    else:
+        source = None
     with JOBS_LOCK:
         if CURRENT_JOB_ID is not None and JOBS.get(CURRENT_JOB_ID, {}).get("status") == "running":
             return {"error": "A job is already running", "job": _job_public(JOBS[CURRENT_JOB_ID])}, 409
         job_id = uuid.uuid4().hex[:10]
         job = {
-            "id": job_id, "mode": mode, "status": "running",
+            "id": job_id, "mode": mode, "source": source, "status": "running",
             "started_at": _now_str(), "started_ts": time.time(),
             "finished_at": None, "duration_s": None,
-            "progress": 0.0, "step_index": 0, "total_steps": 1,
+            "progress": 0.0, "step_index": 0, "total_steps": 2 if mode in ("refetch", "source") else 1,
             "step_label": "Starting…", "logs": [], "error": None,
         }
         JOBS[job_id] = job
@@ -159,7 +170,7 @@ def _start_job(mode: str) -> tuple[dict, int]:
         while len(JOB_ORDER) > 20:
             old = JOB_ORDER.pop(0)
             JOBS.pop(old, None)
-        thread = threading.Thread(target=_run_job, args=(job_id, mode), daemon=True)
+        thread = threading.Thread(target=_run_job, args=(job_id, mode, source), daemon=True)
         thread.start()
         return _job_public(job), 202
 
@@ -332,7 +343,9 @@ def api_status():
 def api_start_job():
     body = request.get_json(silent=True) or {}
     mode = str(body.get("mode", "rebuild")).lower()
-    payload, code = _start_job(mode)
+    source = body.get("source")
+    source = str(source).lower() if source is not None else None
+    payload, code = _start_job(mode, source)
     return jsonify(payload), code
 
 
@@ -356,10 +369,12 @@ def api_job(job_id):
 
 @app.route("/api/refresh", methods=["POST"])
 def api_refresh():
-    """Backward-compatible alias; body {"mode": "rebuild"|"refetch"}."""
+    """Backward-compatible alias; body {"mode": "rebuild"|"refetch"|"source", "source": "..."}."""
     body = request.get_json(silent=True) or {}
     mode = str(body.get("mode", "rebuild")).lower()
-    payload, code = _start_job(mode)
+    source = body.get("source")
+    source = str(source).lower() if source is not None else None
+    payload, code = _start_job(mode, source)
     return jsonify(payload), code
 
 

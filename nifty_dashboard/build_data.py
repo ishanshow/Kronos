@@ -95,38 +95,63 @@ def _records(df: pd.DataFrame, date_col: str | None = None):
 # ---------------------------------------------------------------------------
 # Probabilistic forecast
 # ---------------------------------------------------------------------------
+def _forecast_origin(dates: pd.DatetimeIndex, fallback: pd.Timestamp) -> pd.Timestamp:
+    """Infer forecast origin date = previous business day before first forecast bar."""
+    try:
+        first = pd.Timestamp(pd.DatetimeIndex(dates)[0]).normalize()
+        prev = pd.bdate_range(end=first, periods=2)
+        if len(prev) >= 2:
+            return prev[0]
+    except Exception:
+        pass
+    return fallback
+
+
 def build_forecast_block(nifty, features, meta, v2f, last_close):
     last_date = nifty.index[-1]
-    live = features.iloc[-1]
-    vol21 = max(float(live["vol21"]), 1e-5)
     tech = feature_columns(["tech"])
     macro = feature_columns(["macro"])
     breadth = feature_columns(["breadth"])
     options = feature_columns(["options"])
     part = feature_columns(["participant"])
     spred = ["r_pred_bank", "r_pred_it", "r_pred_bank_rel", "r_pred_it_rel"]
+    close = nifty["close"]
 
-    # causal z pools
-    def z_pool(variant, h):
+    def _origin_close(origin):
+        try:
+            return float(close.loc[:origin].iloc[-1])
+        except Exception:
+            return float(last_close)
+
+    def _origin_features(origin):
+        try:
+            if origin in features.index:
+                return features.loc[origin]
+        except Exception:
+            pass
+        return features.iloc[-1]
+
+    def z_pool(variant, h, origin):
         from nifty_improve.probabilistic import _clean_residual_frame
         df = _clean_residual_frame(meta, v2f, variant, h)
-        df = df[df["end_date"] <= last_date]
+        df = df[df["end_date"] <= origin]
         return df["z"].to_numpy(float)
 
-    z21 = z_pool("hedge_1m", 21)
-    z63 = z_pool("ens_resid", 63)
-
-    # live V2 3m path
+    # 3-month base path and V2 residual ensemble adjustment (at its own origin)
     f63 = pd.read_csv(IMPROVED_DIR / "live" / "forecast_63d.csv", parse_dates=["date"])
-    # V2 residual ensemble adjustment on gated path
+    dates63 = pd.DatetimeIndex(f63["date"])
+    origin63 = _forecast_origin(dates63, last_date)
+    close63 = _origin_close(origin63)
+    feat63 = _origin_features(origin63)
+    z63 = z_pool("ens_resid", 63, origin63)
     tr = meta.copy()
     tr["end_date"] = pd.to_datetime(tr["end_date"])
-    tr = tr[tr["end_date"] <= last_date]
+    tr = tr[tr["end_date"] <= origin63]
     cols_brd = tech + macro + breadth + spred + ["h"]
     cols_opt = tech + macro + options + breadth + part + spred + ["h"]
     row63 = {}
     for c in set(cols_brd + cols_opt):
-        row63[c] = float(live.get(c, 0.0))
+        row63[c] = float(feat63.get(c, 0.0))
     row63["h"] = 63
     live_df = pd.DataFrame([row63])
     resid_brd_model = RidgeModel(lam=25.0).fit(tr, tr["residual_gated"].to_numpy(float), cols_brd)
@@ -135,36 +160,46 @@ def build_forecast_block(nifty, features, meta, v2f, last_close):
     r_opt = float(resid_opt_model.predict(live_df[cols_opt])[0])
     delta63 = 0.5 * (np.clip(r_brd, -0.12, 0.12) + np.clip(0.5 * r_opt, -0.12, 0.12))
     gated63 = f63["nifty_gated"].to_numpy(float)
-    central63 = ramp_adjust(gated63, last_close, float(delta63))
-    dates63 = pd.DatetimeIndex(f63["date"])
+    central63 = ramp_adjust(gated63, close63, float(delta63))
 
     f21 = pd.read_csv(IMPROVED_DIR / "v2" / "live" / "v2_forecast_21d.csv", parse_dates=["date"])
     f30 = pd.read_csv(IMPROVED_DIR / "v2" / "live" / "v2_forecast_dec_jan.csv", parse_dates=["date"])
     dates21 = pd.DatetimeIndex(f21["date"])
     central21 = f21["nifty_v2_hedge"].to_numpy(float)
+    origin21 = _forecast_origin(dates21, last_date)
+    close21 = _origin_close(origin21)
+    feat21 = _origin_features(origin21)
+    z21 = z_pool("hedge_1m", 21, origin21)
+    vol21_21 = max(float(feat21["vol21"]), 1e-5)
+
     dates30 = pd.DatetimeIndex(f30["date"])
     central30 = f30["nifty_v2_hedge"].to_numpy(float)
+    origin30 = _forecast_origin(dates30, last_date)
+    close30 = _origin_close(origin30)
+    feat30 = _origin_features(origin30)
+    z30 = z_pool("hedge_1m", 21, origin30)
+    vol21_30 = max(float(feat30["vol21"]), 1e-5)
 
-    close = nifty["close"]
-    log_close = np.log(close)
-
-    def clim_returns(h):
-        return (log_close - log_close.shift(h)).dropna().to_numpy(float)
+    def clim_returns(h, origin):
+        c = close.loc[:origin]
+        lc = np.log(c)
+        return (lc - lc.shift(h)).dropna().to_numpy(float)
 
     horizons = {}
 
-    def add_horizon(key, label, short_label, dates, central, zpool, model_note):
+    def add_horizon(key, label, short_label, dates, central, zpool, model_note,
+                    origin, origin_close, vol21):
         h = len(central)
         dist = live_distribution(
-            central, pd.DatetimeIndex(dates), last_close, vol21, zpool,
-            clim_returns=clim_returns(h), model_weight=MODEL_WEIGHT)
+            central, pd.DatetimeIndex(dates), origin_close, vol21, zpool,
+            clim_returns=clim_returns(h, origin), model_weight=MODEL_WEIGHT)
         dist.update({
             "key": key, "label": label, "short_label": short_label,
             "end_date": pd.Timestamp(dates[-1]).strftime("%Y-%m-%d"),
             "start_date": pd.Timestamp(dates[0]).strftime("%Y-%m-%d"),
             "model_note": model_note,
-            "origin_date": last_date.strftime("%Y-%m-%d"),
-            "origin_close": last_close,
+            "origin_date": pd.Timestamp(origin).strftime("%Y-%m-%d"),
+            "origin_close": origin_close,
         })
         # scenarios with price ranges and probabilities
         thr = dist["threshold_pct"] / 100.0
@@ -186,9 +221,12 @@ def build_forecast_block(nifty, features, meta, v2f, last_close):
         horizons[key] = dist
 
     add_horizon("5d", "Next 5 trading days", "5D", dates21[:5], central21[:5], z21,
-                "V2 adaptive hedge path, first 5 sessions; residual distribution scaled from 21d calibration.")
+                "V2 adaptive hedge path, first 5 sessions; residual distribution scaled from 21d calibration.",
+                origin21, close21, vol21_21)
     add_horizon("1m", "Next 1 month (21 sessions)", "1M", dates21, central21, z21,
-                "V2 adaptive hedge (recommended 1-month model) + 25% model / 75% climatology mixture.")
+                "V2 adaptive hedge (recommended 1-month model) + 25% model / 75% climatology mixture.",
+                origin21, close21, vol21_21)
+
     def _last_bday_of_month(ts):
         ts = pd.Timestamp(ts)
         start = ts.to_period("M").to_timestamp()
@@ -196,29 +234,32 @@ def build_forecast_block(nifty, features, meta, v2f, last_close):
         bd = pd.bdate_range(start=start, end=end)
         return bd[-1] if len(bd) else end
 
-    cur_month_end = _last_bday_of_month(last_date)
-    next_month_end = _last_bday_of_month((last_date.to_period("M") + 1).to_timestamp())
+    cur_month_end = _last_bday_of_month(origin30)
+    next_month_end = _last_bday_of_month((origin30.to_period("M") + 1).to_timestamp())
     dec_mask = dates30 <= cur_month_end
     jan_mask = (dates30 > cur_month_end) & (dates30 <= next_month_end)
     if not jan_mask.any():
-        # forecast path may not reach next month end if run very early in the month
         jan_mask = dates30 > cur_month_end
     cur_label = cur_month_end.strftime("%B")
     next_label = next_month_end.strftime("%B")
     add_horizon("dec_end", f"Till {cur_label} end ({cur_month_end.strftime('%d %b %Y')})",
                 f"{cur_month_end.strftime('%b').upper()} END",
-                dates30[dec_mask], central30[dec_mask], z21,
-                f"V2 adaptive hedge path sliced to {cur_label} end; distribution horizon-scaled to remaining business days.")
+                dates30[dec_mask], central30[dec_mask], z30,
+                f"V2 adaptive hedge path sliced to {cur_label} end; distribution horizon-scaled to remaining business days.",
+                origin30, close30, vol21_30)
     add_horizon("jan_end", f"Till {next_label} end ({next_month_end.strftime('%d %b %Y')})",
                 f"{next_month_end.strftime('%b').upper()} END",
-                dates30[jan_mask], central30[jan_mask], z21,
-                f"V2 adaptive hedge extended to {next_label} end; horizon beyond validated 21 sessions, wider uncertainty.")
+                dates30[jan_mask], central30[jan_mask], z30,
+                f"V2 adaptive hedge extended to {next_label} end; horizon beyond validated 21 sessions, wider uncertainty.",
+                origin30, close30, vol21_30)
     add_horizon("3m", "Next 3 months (63 sessions)", "3M", dates63, central63, z63,
-                "V2 residual ensemble on gated overlay (options+breadth+participant residual stack) + probability mixture.")
+                "V2 residual ensemble on gated overlay (options+breadth+participant residual stack) + probability mixture.",
+                origin63, close63, max(float(feat63["vol21"]), 1e-5))
     return horizons, {
         "63d_delta": float(delta63), "r_brd": r_brd, "r_opt": r_opt,
         "central63": central63, "dates63": dates63,
         "central21": central21, "dates21": dates21,
+        "origin21": origin21, "origin30": origin30, "origin63": origin63,
     }
 
 

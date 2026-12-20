@@ -516,7 +516,10 @@ details.collapsible .collapsible-body { padding: 2px 15px 15px; }
 .age-legend .age-badge { min-width: 0; font-weight: 650; }
 .sync-source-table tr.stale-row td { background: rgba(251,113,133,.055) !important; }
 .sync-source-table td { vertical-align: middle; }
-.sync-source-table td:first-child { white-space: normal; min-width: 120px; }
+.sync-source-table td:first-child { white-space: normal; min-width: 110px; }
+.source-refresh-btn { padding: 3px 6px !important; font-size: 10px !important; border-radius: 8px !important; white-space: nowrap; }
+.sync-source-table th, .sync-source-table td { padding: 6px 5px; }
+.sync-source-table td:last-child { text-align: right; }
 
 /* responsive */
 @media (max-width: 1180px) {
