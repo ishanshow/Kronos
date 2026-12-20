@@ -43,6 +43,7 @@ from .alt_data import (
     STOCK_DERIV_FEATURES,
 )
 from .constituents import CONSTITUENT_FEATURES
+from .llm_sentiment import LLM_DAILY_PATH, LLM_FEATURES
 
 EPS = 1e-9
 
@@ -223,6 +224,20 @@ def build_feature_frame(bundle: dict, news_daily: pd.DataFrame | None = None,
         if col not in features.columns:
             features[col] = NEWS_FILL.get(col, 0.0)
 
+    # LLM-scored news features (history scored point-in-time; lagged like lexicon)
+    if LLM_DAILY_PATH.exists():
+        try:
+            ld = pd.read_csv(LLM_DAILY_PATH, index_col=0, parse_dates=True)
+            aligned_llm = align_news_to_trading_days(ld, nifty.index, lag_days=news_lag)
+            for col in LLM_FEATURES:
+                if col in aligned_llm.columns:
+                    features[col] = aligned_llm[col].astype(float)
+        except Exception:
+            pass
+    for col in LLM_FEATURES:
+        if col not in features.columns:
+            features[col] = 0.0
+
     blocks = []
 
     # ------------------------------------------------- breadth
@@ -313,6 +328,7 @@ def feature_columns(groups: list[str]) -> list[str]:
         "macro": MACRO_FEATURES,
         "sector": SECTOR_FEATURES,
         "news": NEWS_FEATURES,
+        "llm": LLM_FEATURES,
         "legacy": LEGACY_RIDGE_FEATURES,
         "breadth": BREADTH_FEATURES,
         "options": OPTION_FEATURES,

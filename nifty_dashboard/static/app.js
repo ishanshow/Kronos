@@ -15,6 +15,7 @@ const S = {
   backtestPeriod: "eval",
   backtestShowAll: false,
   macroSeries: "vix",
+  activeHorizon: "5",
   rendered: {},
   drawerMode: null,
   syncStatus: null,
@@ -34,6 +35,7 @@ const SOURCE_LABELS = {
   participant: "Participant-wise OI",
   flows: "FPI / FII-DII flows",
   news: "News headlines & sentiment",
+  llmnews: "LLM news sentiment (OpenCode Go)",
   stocks: "Nifty 50 constituents (OHLCV & weights)",
   alt: "Phase-3 alt data (global/ETF/F&O/options)",
   stockfc: "Stock-level Kronos forecasts (live)",
@@ -88,6 +90,15 @@ function fmtDMYDateTime(value) {
   return `${m[3]}/${m[2]}/${m[1]} ${m[4]}`;
 }
 function trendClass(v) { return v > 0.05 ? "good" : v < -0.05 ? "bad" : "muted"; }
+function fmtFactorValue(v, fmt = "num", signed = false) {
+  if (v === null || v === undefined || !isFinite(v)) return "—";
+  if (fmt === "pct") return pf(Number(v) * 100, 2, signed);
+  if (fmt === "pct_ann") return pf(Number(v) * 252 * 100, 2, signed);
+  if (fmt === "pp") return `${signed && v > 0 ? "+" : ""}${fnum(v, 2)} pp`;
+  if (fmt === "crore") return `${signed && v > 0 ? "+" : ""}${nf(v, 0)} Cr`;
+  const a = Math.abs(v);
+  return fnum(v, a !== 0 && a < 0.1 ? 4 : (a < 10 ? 3 : 2));
+}
 function stateTone(state) {
   const s = String(state || "").toLowerCase();
   if (/(heavy buying|above|strong|rising|positive|bullish|net long|premium|outperform|high fear|oversold)/.test(s)) return "green";
@@ -801,7 +812,7 @@ function renderSyncContent() {
         </button>
         <button class="sync-action primary" data-sync-action="refetch" ${disabled}>
           <div class="sync-action-top"><span>Refetch live data + rerun forecasts</span><span class="pill amber">1–3 min</span></div>
-          <div class="sync-action-desc">Downloads latest Nifty/sector/macro prices, constituent OHLCV &amp; weights, NSE option/futures bhavcopy, participant OI, FPI/FII-DII flows, Phase-3 alt data and live RSS news; reruns stock-level (50 constituents) and 21d / 30d / 63d Kronos forecasts; rebuilds the dashboard. Needs internet + GPU/CPU inference time (~2–4 min).</div>
+          <div class="sync-action-desc">Downloads latest Nifty/sector/macro prices, constituent OHLCV &amp; weights, NSE option/futures bhavcopy, participant OI, FPI/FII-DII flows, Phase-3 alt data and live RSS news; LLM-scores new headlines via OpenCode Go; reruns stock-level (50 constituents) and 21d / 30d / 63d Kronos forecasts; rebuilds the dashboard. Needs internet + GPU/CPU inference time (~2–4 min).</div>
         </button>
       </div>
     </div>
@@ -823,7 +834,7 @@ function renderSyncContent() {
         <tbody>${sourceRows || `<tr><td colspan="6">No source status available</td></tr>`}</tbody>
       </table></div>
       <div class="small muted" style="margin-top:8px">Dates shown as <b>DD/MM/YYYY</b> · Server time: ${esc(st.server_time || "—")}<br>
-      Each row has its own <b>Refresh</b> button — refresh one source independently, then the dashboard rebuilds automatically. Forecast rows are separate sources. After Nifty updates to a new session, refresh forecast sources too.<br>
+      Each row has its own <b>Refresh</b> button — refresh one source independently, then the dashboard rebuilds automatically. Forecast rows are separate sources. After Nifty updates to a new session, refresh forecast sources too. <b>News</b> also LLM-scores new live headlines; <b>LLM news sentiment</b> rescores any pending headlines.<br>
       Days ago = calendar days from today to latest cached data date; colour also accounts for weekends and lag behind the latest Nifty data date. Data are EOD/cached, not live intraday prices.</div>
     </div>`;
   const logEl = $("#jobLog");
@@ -1552,7 +1563,7 @@ function renderNewsList() {
     <div class="news-sent ${n.sent_norm > 0.05 ? "pos" : n.sent_norm < -0.05 ? "neg" : "neu"}">${n.sent_norm > 0 ? "+" : ""}${fnum(n.sent_norm, 2)}</div>
     <div>
       ${n.link ? `<a class="news-title" href="${esc(n.link)}" target="_blank" rel="noopener">${esc(n.title)}</a>` : `<div class="news-title">${esc(n.title)}</div>`}
-      <div class="news-meta"><span>${fmtDMY(n.date)}</span><span>·</span><span>${esc(n.source)}</span>${(n.events || []).map(e => `<span class="news-tag">${esc(e.replace("ev_", "").replace(/_/g, " "))}</span>`).join("")}</div>
+      <div class="news-meta"><span>${fmtDMY(n.date)}</span><span>·</span><span>${esc(n.source)}</span>${(n.events || []).map(e => `<span class="news-tag">${esc(e.replace("ev_", "").replace(/_/g, " "))}</span>`).join("")}${(n.llm_sent !== null && n.llm_sent !== undefined && isFinite(n.llm_sent)) ? `<span class="news-tag" title="LLM score / confidence">LLM ${n.llm_sent > 0 ? "+" : ""}${fnum(n.llm_sent, 2)} · c${fnum(n.llm_conf, 2)}</span>` : ""}</div>
     </div>
     <span class="pill ${n.sent_norm > 0.05 ? "green" : n.sent_norm < -0.05 ? "red" : "blue"}">${n.sent_norm > 0.05 ? "Positive" : n.sent_norm < -0.05 ? "Negative" : "Neutral"}</span>
   </div>`).join("") || note("No headlines match this filter.");
@@ -1561,41 +1572,114 @@ function renderNewsList() {
 }
 function renderNews() {
   const D = S.data, n = D.news, sum = n.summary || {};
+  const sc = n.score_quality || {};
   const events = Array.from(new Set((n.latest || []).flatMap(x => x.events || []))).slice(0, 8);
   const chips = ["All", "Positive", "Negative", ...events];
   const evRows = (h) => (n.event_study || []).filter(r => String(r.horizon) === h && r.event.startsWith("ev_")).sort((a, b) => (b.diff_vs_baseline_pct || 0) - (a.diff_vs_baseline_pct || 0));
   const eventLabel = (e) => e.replace("ev_", "").replace(/_/g, " ");
+  const activeH = S.activeHorizon || "5";
+  const activeRows = (n.active_live || []).filter(r => r.rank_ic && r.rank_ic[activeH] != null)
+    .sort((a, b) => Math.abs(b.rank_ic[activeH]) - Math.abs(a.rank_ic[activeH])).slice(0, 18);
+  const activeTable = activeRows.map(r => {
+    const ic = r.rank_ic[activeH], sp = (r.high_low_pct || {})[activeH];
+    return `<tr>
+      <td><b>${esc(r.label)}</b><div class="muted tiny">${esc(r.group)}</div></td>
+      <td class="num">${fmtFactorValue(r.value, r.format)}</td>
+      <td class="num ${(r.chg_1d || 0) >= 0 ? "good" : "bad"}">${fmtFactorValue(r.chg_1d, r.format, true)}</td>
+      <td class="num ${(r.chg_5d || 0) >= 0 ? "good" : "bad"}">${fmtFactorValue(r.chg_5d, r.format, true)}</td>
+      <td class="num"><b>${fnum(ic, 3)}</b></td>
+      <td class="num ${(sp || 0) >= 0 ? "good" : "bad"}">${sp != null ? pf(sp, 2, true) : "—"}</td>
+      <td><span class="pill ${ic < 0 ? "amber" : "blue"}">${ic < 0 ? "Contrarian / fade" : "Momentum / follow"}</span></td>
+    </tr>`;
+  }).join("");
+  const fi = n.factor_impact || [];
+  const impactFeatures = [
+    ["news_sent_3d", "Lexicon", "sentiment 3d"],
+    ["news_sent_5d", "Lexicon", "sentiment 5d"],
+    ["news_count_rel", "Lexicon", "volume vs 21d avg"],
+    ["llm_sent_5d", "LLM", "sentiment 5d"],
+    ["llm_sent_21d", "LLM", "sentiment 21d"],
+    ["llm_rel_count", "LLM", "relevant-headline count"],
+  ];
+  const impactRows = impactFeatures.map(([f, src, label]) => {
+    const rows = fi.filter(r => r.feature === f);
+    const get = (h) => rows.find(r => r.horizon === h) || {};
+    const ics = [1, 5, 21, 63].map(h => `<td class="num ${(get(h).rank_ic || 0) >= 0 ? "good" : "bad"}">${get(h).rank_ic != null ? fnum(get(h).rank_ic, 3) : "—"}</td>`).join("");
+    return `<tr><td><span class="pill ${src === "LLM" ? "blue" : "amber"}">${src}</span></td><td>${esc(label)}</td>${ics}<td class="num">${get(63).high_low_pct != null ? pf(get(63).high_low_pct, 2, true) : "—"}</td></tr>`;
+  }).join("");
+  const stratNames = { llm_sent_5d: "LLM sentiment 5d", llm_sent_21d: "LLM sentiment 21d", llm_rel_count: "LLM relevant count", news_sent_5d: "Lexicon sentiment 5d", news_count_rel: "Lexicon volume" };
+  const stratRows = (n.strategy_summary || []).filter(r => r.horizon === 21 && stratNames[r.feature]).map(r =>
+    `<tr><td>${esc(stratNames[r.feature])}</td><td class="num">${r.n_periods}</td><td class="num ${r.total_net_ret_pct >= 0 ? "good" : "bad"}">${pf(r.total_net_ret_pct, 1, true)}</td><td class="num">${fnum(r.ann_sharpe, 2)}</td><td class="num">${fnum(r.t_stat, 2)}</td><td class="num">${pf(r.win_rate_pct, 1)}</td></tr>`).join("");
+  const ab = (n.model_ablation || []).filter(r => ["ens_resid", "ens_lex", "ens_llm", "ens_both"].includes(r.variant));
+  const abRows = ab.map(r => `<tr><td><b>${esc(r.variant)}</b></td><td class="num">${r.horizon === 21 ? "1M" : "3M"}</td><td class="num">${pf(r.median_mape, 2)}</td><td class="num">${pf(r.end_dir, 1)}</td><td class="num">${pf(r.hit_2, 1)}</td><td class="num">${pf(r.beat_naive, 1)}</td></tr>`).join("");
+  const st = (n.short_term || []).filter(r => r.horizon === 5 && ["base", "base_lex", "base_llm", "base_active", "base_both"].includes(r.variant));
+  const stRows = st.map(r => `<tr><td><b>${esc(r.variant)}</b></td><td class="num">${pf(r.mae_pct, 3)}</td><td class="num">${pf(r.naive_mae_pct, 3)}</td><td class="num">${pf(r.beat_naive_pct, 1)}</td><td class="num">${pf(r.direction_acc_pct, 1)}</td><td class="num">${fnum(r.pred_actual_corr, 3)}</td><td class="num ${r.ls_mean_pct >= 0 ? "good" : "bad"}">${pf(r.ls_mean_pct, 3, true)}</td></tr>`).join("");
+  const latestLLM = (n.llm_daily || []).slice(-1)[0] || {};
+  const llm5 = latestLLM.llm_sent_5d, llm21 = latestLLM.llm_sent_21d;
+  const llmState = llm21 == null ? "—" : llm21 > 0.025 ? "Positive → contrarian fade zone" : llm21 < -0.025 ? "Negative → contrarian buy zone" : "Neutral";
   const html = `
   <div class="stack">
     <div class="grid grid-3">
-      <section class="card"><div class="card-head"><div><h3 class="card-title">News sentiment</h3><div class="card-sub">${fmtInt(sum.total_headlines)} headlines scored · 2012–2026 archive + live</div></div>${infoBtn("news_sentiment")}</div>
+      <section class="card"><div class="card-head"><div><h3 class="card-title">News sentiment — lexicon + LLM</h3><div class="card-sub">${fmtInt(sum.total_headlines)} headlines · ${fmtInt(sum.llm_scored || 0)} LLM-scored · 2012–2026 archive + live</div></div>${infoBtn("news_llm")}</div>
         <div class="hero-main" style="grid-template-columns:130px 1fr;margin-top:6px">
-          ${gaugeHTML(clamp(((sum.recent_mean_sentiment || 0) + 1) * 50, 0, 100), "Sentiment index", (sum.recent_mean_sentiment || 0) >= 0 ? "var(--green)" : "var(--red)")}
+          ${gaugeHTML(clamp(((sum.recent_mean_sentiment || 0) + 1) * 50, 0, 100), "Lexicon index", (sum.recent_mean_sentiment || 0) >= 0 ? "var(--green)" : "var(--red)")}
           <div class="stat-strip" style="grid-template-columns:1fr">
-            ${statBox("Recent mean score", fnum(sum.recent_mean_sentiment, 3), `${sum.recent_count || 0} headlines · latest ${fmtDMY(sum.latest_date)}`)}
-            ${statBox("Positive / negative share", `${fnum(sum.positive_share, 1)}% / ${fnum(sum.negative_share, 1)}%`, "of all scored headlines")}
+            ${statBox("Lexicon recent mean", fnum(sum.recent_mean_sentiment, 3), `${sum.recent_count || 0} headlines · latest ${fmtDMY(sum.latest_date)}`)}
+            ${statBox("LLM recent mean", fnum(sum.llm_recent_mean_sentiment, 3), `conf ${fnum(sum.llm_recent_mean_conf, 2)} · ${sum.llm_recent_relevant_count || 0}/${sum.llm_recent_count || 0} relevant`)}
+            ${statBox("LLM 21d / 5d signal", `${fnum(llm21, 3)} / ${fnum(llm5, 3)}`, llmState)}
           </div>
         </div>
       </section>
-      <section class="card" style="grid-column:span 2"><div class="card-head"><div><h3 class="card-title">Daily sentiment trend</h3><div class="card-sub">Daily mean and 5-day smoothed news sentiment (lagged 1 trading day in models)</div></div></div>
+      <section class="card" style="grid-column:span 2"><div class="card-head"><div><h3 class="card-title">Daily sentiment trend</h3><div class="card-sub">Lexicon vs LLM daily/5-day smoothed sentiment (lagged one trading day in models)</div></div></div>
         <div class="chart-wrap h-220"><canvas data-chart="newsSent"></canvas></div>
+        <div class="chart-legend"><span class="legend-item"><span class="legend-dot" style="background:var(--accent)"></span>Lexicon 5d</span><span class="legend-item"><span class="legend-dot" style="background:var(--violet)"></span>Lexicon daily</span><span class="legend-item"><span class="legend-dot" style="background:var(--amber)"></span>LLM 5d</span><span class="legend-item"><span class="legend-dot" style="background:var(--blue)"></span>LLM daily</span></div>
       </section>
     </div>
+
+    <section class="card">
+      <div class="card-head"><div><h3 class="card-title">News → forward Nifty return impact</h3><div class="card-sub">Walk-forward eval 2018–2026 · Spearman rank IC by horizon; news features lagged 1 trading day · strict retroactive cutoff</div></div>${infoBtn("news_llm")}</div>
+      <div class="grid grid-2">
+        <div class="table-wrap"><table class="data-table compact"><thead><tr><th>Source</th><th>Feature</th><th class="num">1D IC</th><th class="num">5D IC</th><th class="num">21D IC</th><th class="num">63D IC</th><th class="num">63D high−low</th></tr></thead><tbody>${impactRows || `<tr><td colspan="7">No impact data</td></tr>`}</tbody></table></div>
+        <div>
+          <div class="detail-label" style="margin-bottom:6px">Causal contrarian strategy — 21D rebalance, rolling terciles, 5bp costs</div>
+          <div class="table-wrap"><table class="data-table compact"><thead><tr><th>Signal</th><th class="num">Periods</th><th class="num">Net total</th><th class="num">Sharpe</th><th class="num">t-stat</th><th class="num">Win</th></tr></thead><tbody>${stratRows || `<tr><td colspan="6">No strategy data</td></tr>`}</tbody></table></div>
+          <div class="small muted" style="margin-top:8px">LLM agreement with lexicon: ${fnum((sc.all || {}).corr_with_lexicon, 2)} · LLM relevant share (confidence ≥0.25): ${fnum((sc.all || {}).relevant_share_pct, 1)}% · cutoff audit ${n.cutoff_audit && n.cutoff_audit.audit_passed ? '<span class="pill green">passed</span>' : '<span class="pill amber">n/a</span>'}. LLM 21D edge is modest (t≈1.0) — treat as an experimental overlay, not headline alpha.</div>
+        </div>
+      </div>
+    </section>
+
     <div class="grid grid-2">
+      <section class="card">
+        <div class="card-head"><div><h3 class="card-title">Causal model ablation — did news improve forecasts?</h3><div class="card-sub">Same 223 V2 origins and causal 5D daily ridge models; strict prior-ended training</div></div></div>
+        <div class="detail-label" style="margin-bottom:5px">V2 residual-stack ensembles (eval)</div>
+        <div class="table-wrap"><table class="data-table compact"><thead><tr><th>Variant</th><th class="num">H</th><th class="num">Median MAPE</th><th class="num">Direction</th><th class="num">±2% hit</th><th class="num">Beat naive</th></tr></thead><tbody>${abRows || `<tr><td colspan="6">No ablation data</td></tr>`}</tbody></table></div>
+        <div class="detail-label" style="margin:10px 0 5px">5D daily causal ridge (eval)</div>
+        <div class="table-wrap"><table class="data-table compact"><thead><tr><th>Variant</th><th class="num">MAE</th><th class="num">Naive MAE</th><th class="num">Beat naive</th><th class="num">Direction</th><th class="num">Corr</th><th class="num">L/S mean</th></tr></thead><tbody>${stRows || `<tr><td colspan="7">No short-term data</td></tr>`}</tbody></table></div>
+        <div style="margin-top:8px">${note("No news variant reliably beats the V2 headline model or the naive random-walk baseline: V2 central forecast and probability mixture remain unchanged. LLM sentiment is used for live news analysis, relevance scoring and the experimental contrarian overlay.", "")}</div>
+      </section>
       <section class="card">
         <div class="card-head"><div><h3 class="card-title">Event study — news event days</h3><div class="card-sub">Forward Nifty return after event-tagged headlines vs baseline</div></div>
           <select id="eventHorizon" class="select-input"><option value="5">5 days</option><option value="21" selected>21 days</option><option value="63">63 days</option></select>
         </div>
         <div id="eventTable" class="table-wrap"></div>
         ${note("Event samples overlap and some events are rare; treat differences as historical context, not causal trading signals.")}
-      </section>
-      <section class="card">
-        <div class="card-head"><div><h3 class="card-title">Event tag frequency</h3><div class="card-sub">How often event tags appear in the latest headline sample</div></div></div>
+        <div class="card-head" style="margin-top:12px"><div><h3 class="card-title">Event tag frequency</h3><div class="card-sub">How often event tags appear in the latest headline sample</div></div></div>
         <div class="bar-list">${(n.event_counts || []).map(e => `<div class="bar-row"><div>${esc(eventLabel(e.event))}</div><div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, e.count / Math.max(1, Math.max(...n.event_counts.map(x => x.count))) * 100)}%"></div></div><div class="num" style="text-align:right">${e.count}</div></div>`).join("")}</div>
       </section>
     </div>
+
     <section class="card">
-      <div class="card-head"><div><h3 class="card-title">Latest headlines</h3><div class="card-sub">Click any headline to open the source article (opens in a new tab)</div></div></div>
+      <div class="card-head"><div><h3 class="card-title">Active factor impulse monitor</h3><div class="card-sub">Live readings at origin (news lagged 1 trading day) + historical 2018–2026 rank IC and high−low tercile forward return spread at selected horizon</div></div>${infoBtn("active_factors")}</div>
+      <div class="toolbar">
+        <div class="toolbar-left chip-row">${["1", "5", "21", "63"].map(h => `<button class="chip ${activeH === h ? "active" : ""}" data-active-h="${h}">${h === "1" ? "1D" : h === "5" ? "5D" : h === "21" ? "1M" : "3M"}</button>`).join("")}</div>
+        <div class="toolbar-right small muted">Top 18 by |rank IC| · negative IC = contrarian/fade</div>
+      </div>
+      <div class="table-wrap"><table class="data-table compact"><thead><tr><th>Factor</th><th class="num">Reading</th><th class="num">Δ 1D</th><th class="num">Δ 5D</th><th class="num">Rank IC (${activeH === "1" ? "1D" : activeH === "5" ? "5D" : activeH === "21" ? "1M" : "3M"})</th><th class="num">High−low spread</th><th>Historical tilt</th></tr></thead><tbody>${activeTable || `<tr><td colspan="7">No active factor data</td></tr>`}</tbody></table></div>
+      <div class="small muted" style="margin-top:8px">Fast factors (US yields, Asia, DII flows, breadth, options) dominate 1D/5D; slower mean-reversion/positioning factors and news sentiment matter more at 21D/63D. Values are model-input features at the latest origin; use as context, not a mechanical rule.</div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><div><h3 class="card-title">Latest headlines</h3><div class="card-sub">Lexicon score on the left; LLM score & confidence tag in metadata · click any headline to open the source article</div></div></div>
       <div class="toolbar">
         <div class="toolbar-left chip-row">${chips.map(c => `<button class="chip ${S.newsFilter === c ? "active" : ""}" data-news-filter="${esc(c)}">${esc(c === "All" ? "All" : c.replace("ev_", "").replace(/_/g, " "))}</button>`).join("")}</div>
         <div class="toolbar-right"><input id="newsSearch" class="search-input" placeholder="Search headlines or source…" value="${esc(S.newsQuery)}" /></div>
@@ -1623,8 +1707,10 @@ function renderNews() {
   CHART_FNS.newsSent = (canvas) => drawSimpleLines(canvas, {
     labels: (n.daily || []).map(d => d.date),
     series: [
-      { name: "News sentiment 5d", values: (n.daily || []).map(d => d.news_sent_5d), color: palette().accent },
-      { name: "Daily sentiment", values: (n.daily || []).map(d => d.news_sent), color: palette().violet, width: 1.2 },
+      { name: "Lexicon 5d", values: (n.daily || []).map(d => d.news_sent_5d), color: palette().accent },
+      { name: "Lexicon daily", values: (n.daily || []).map(d => d.news_sent), color: palette().violet, width: 1.2 },
+      { name: "LLM 5d", values: (n.daily || []).map(d => d.llm_sent_5d), color: palette().amber, width: 1.8 },
+      { name: "LLM daily", values: (n.daily || []).map(d => d.llm_sent), color: palette().blue, width: 1.0 },
     ],
     fmtY: (v) => v.toFixed(2), fmtTip: (v) => v.toFixed(3), zeroLine: true,
   });
@@ -1805,7 +1891,7 @@ function renderMethodology() {
     </section>
     <section class="card">
       <div class="card-head"><div><h3 class="card-title">Reproducibility &amp; commands</h3><div class="card-sub">Run from the repository root with the project virtual environment</div></div></div>
-      ${codeBlock(`# 1. Build / refresh V2 data (prices, breadth, options bhavcopy, participant OI, flows)\npython nifty_v2_prepare.py\n\n# 2. V3 data: constituents, Phase-3 alt data, stock aggregation (and optional batched stock Kronos)\npython nifty_v3_prepare.py\npython nifty_v3_prepare.py --stock-history --stock-cases --stock-live\n\n# 3. Re-run walk-forward retests and case validation\npython nifty_v2_backtest.py\npython nifty_v2_case_validation.py\npython nifty_v3_backtest.py\n\n# 4. Rebuild dashboard dataset\npython -m nifty_dashboard.build_data\n\n# 5. Launch the dashboard\npython run_dashboard.py --port 5055`)}
+      ${codeBlock(`# 1. Build / refresh V2 data (prices, breadth, options bhavcopy, participant OI, flows)\npython nifty_v2_prepare.py\n\n# 2. V3 data: constituents, Phase-3 alt data, stock aggregation (and optional batched stock Kronos)\npython nifty_v3_prepare.py\npython nifty_v3_prepare.py --stock-history --stock-cases --stock-live\n\n# 3. LLM news sentiment scoring (OpenCode Go) and news/active-factor backtest\npython -m nifty_improve.llm_sentiment --mode score\npython nifty_news_backtest.py\n\n# 4. Re-run walk-forward retests and case validation\npython nifty_v2_backtest.py\npython nifty_v2_case_validation.py\npython nifty_v3_backtest.py\n\n# 5. Rebuild dashboard dataset\npython -m nifty_dashboard.build_data\n\n# 6. Launch the dashboard\npython run_dashboard.py --port 5055`)}
     </section>
     <section class="card">
       <div class="card-head"><div><h3 class="card-title">Glossary — all metrics, signals &amp; data</h3><div class="card-sub">Click any topic to open a detailed explanation with source and caveats</div></div></div>
@@ -1894,6 +1980,8 @@ function bindEvents() {
     const syncSource = t.closest("[data-sync-source]");
     const syncRefresh = t.closest("[data-sync-refresh]");
     const constock = t.closest("[data-constock]");
+    const activeH = t.closest("[data-active-h]");
+    if (activeH) { S.activeHorizon = activeH.dataset.activeH; renderView("news"); return; }
     if (constock) { openConstituentDetail(constock.dataset.constock); return; }
     if (syncSource) { triggerSourceRefresh(syncSource.dataset.syncSource); return; }
     if (syncAction) { triggerSyncAction(syncAction.dataset.syncAction); return; }

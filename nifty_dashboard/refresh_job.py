@@ -94,6 +94,21 @@ def refresh_news(nifty: pd.DataFrame) -> tuple[int, int]:
         analyze_news_impact(nifty["close"], daily, save=True)
     except Exception as exc:
         print(f"WARN: news impact analysis failed: {exc}", flush=True)
+    # Score only pending/new headlines with the LLM (OpenCode Go); cached scores are reused.
+    try:
+        from nifty_improve.llm_sentiment import (
+            build_daily_llm_features,
+            merge_scores,
+            score_headlines,
+        )
+        score_headlines(headlines=rescored[["date", "title", "source"]],
+                        workers=4, batch_size=50)
+        merged = merge_scores(rescored)
+        build_daily_llm_features(merged, save=True)
+        n_llm = int(merged["llm_sent"].notna().sum())
+        print(f"LLM sentiment updated: {n_llm}/{len(merged)} headlines scored", flush=True)
+    except Exception as exc:
+        print(f"WARN: LLM sentiment scoring unavailable ({exc}); keeping cached LLM features", flush=True)
     return len(rescored), n_live
 
 
@@ -106,6 +121,7 @@ SOURCE_LABELS = {
     "participant": "Participant-wise OI",
     "flows": "FPI / FII-DII flows",
     "news": "News headlines & sentiment",
+    "llmnews": "LLM news sentiment (OpenCode Go)",
     "stocks": "Nifty 50 constituents (OHLCV & weights)",
     "alt": "Phase-3 alt data (global/ETF/F&O/options)",
     "stockfc": "Stock-level Kronos forecasts (live)",
@@ -179,6 +195,18 @@ def mode_source(source: str):
         elif source == "news":
             n_total, n_live = refresh_news(nifty)
             print(f"News refreshed: {n_live} live items merged; total archive {n_total} headlines", flush=True)
+        elif source == "llmnews":
+            from nifty_improve.llm_sentiment import (
+                build_daily_llm_features,
+                merge_scores,
+                score_headlines,
+            )
+            score_headlines(workers=4, batch_size=60)
+            merged = merge_scores()
+            daily = build_daily_llm_features(merged, save=True)
+            n_llm = int(merged["llm_sent"].notna().sum())
+            print(f"LLM news sentiment refreshed: {n_llm}/{len(merged)} headlines scored; "
+                  f"daily features {daily.shape}", flush=True)
         elif source == "forecast21":
             run_script([sys.executable, str(ROOT / "nifty_v2_live_forecast.py"),
                         "--horizon", "21"], "21-day V2 live forecast")

@@ -1,0 +1,40 @@
+{
+  "model": "claude-haiku-5-5",
+  "total_scored": 20526,
+  "all": {
+    "n": 20526,
+    "corr_with_lexicon": 0.6412927684180596,
+    "mean_llm_sent": -0.011473740621650588,
+    "mean_conf": 0.2367806684205398,
+    "relevant_share_pct": 40.08574490889603,
+    "high_conf_share_pct": 11.497612783786417,
+    "sign_agreement_pct": 66.89077267855403
+  },
+  "eval_2018_plus": {
+    "n": 16448,
+    "corr_with_lexicon": 0.6535076206941514,
+    "mean_llm_sent": -0.016265807392996108,
+    "mean_conf": 0.2639269212062257,
+    "relevant_share_pct": 44.78356031128405,
+    "high_conf_share_pct": 13.47884241245136,
+    "sign_agreement_pct": 64.66439688715954
+  },
+  "both_non_neutral": {
+    "n": 5779,
+    "corr_with_lexicon": 0.7766621452383039,
+    "mean_llm_sent": -0.026677625886831636,
+    "mean_conf": 0.46776258868316317,
+    "relevant_share_pct": 88.37169060391071,
+    "high_conf_share_pct": 33.465997577435544,
+    "sign_agreement_pct": 86.69319951548711
+  },
+  "both_non_neutral_eval": {
+    "n": 5279,
+    "corr_with_lexicon": 0.7787046523207685,
+    "mean_llm_sent": -0.03216897139609774,
+    "mean_conf": 0.4721538170107975,
+    "relevant_share_pct": 88.6342110248153,
+    "high_conf_share_pct": 34.6088274294374,
+    "sign_agreement_pct": 86.70202689903391
+  }
+}

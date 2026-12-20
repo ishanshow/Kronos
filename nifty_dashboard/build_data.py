@@ -93,6 +93,116 @@ def _records(df: pd.DataFrame, date_col: str | None = None):
     return out.to_dict(orient="records")
 
 
+NEWS_LLM_DIR = IMPROVED_DIR / "news_llm"
+
+# Live active-factor / news monitor metadata: id -> (label, group, format)
+FACTOR_META = {
+    "news_sent_5d": ("News sentiment 5d (lexicon)", "News", "num"),
+    "news_sent_3d": ("News sentiment 3d (lexicon)", "News", "num"),
+    "news_sent": ("News sentiment daily (lexicon)", "News", "num"),
+    "news_pos_ratio": ("News positive-hit ratio", "News", "num"),
+    "news_count_rel": ("News volume vs 21d avg", "News", "num"),
+    "llm_sent": ("LLM news sentiment daily", "LLM News", "num"),
+    "llm_sent_5d": ("LLM news sentiment 5d", "LLM News", "num"),
+    "llm_sent_21d": ("LLM news sentiment 21d", "LLM News", "num"),
+    "llm_rel_count": ("LLM relevant-headline count", "LLM News", "num"),
+    "llm_rel_sent_5d": ("LLM relevant sentiment 5d", "LLM News", "num"),
+    "vix_chg1": ("India VIX 1d change", "Volatility", "pct"),
+    "vix_chg5": ("India VIX 5d change", "Volatility", "pct"),
+    "vix_pct": ("India VIX percentile", "Volatility", "pct"),
+    "vol_ratio": ("Realised vol ratio (21d / 252d median)", "Volatility", "num"),
+    "spx_ret21": ("S&P 500 21d return", "Global", "pct"),
+    "usdinr_ret21": ("USD/INR 21d return", "Global", "pct"),
+    "crude_ret21": ("Crude 21d return", "Global", "pct"),
+    "alt_us5y_chg21": ("US 5Y yield 21d change", "Global", "pp"),
+    "alt_asia_ret5": ("Asia equities 5d return", "Global", "pct"),
+    "alt_usvix_chg5": ("US VIX 5d change", "Global", "pct"),
+    "alt_vix_ratio": ("log(India VIX / US VIX)", "Global", "num"),
+    "alt_vvix_z": ("VVIX z-score", "Global", "num"),
+    "opt_pcr_oi_near": ("Nifty option PCR (near expiry)", "Options", "num"),
+    "opt_atm_iv": ("ATM implied volatility", "Options", "pct"),
+    "opt_iv_skew": ("Put-call IV skew", "Options", "pct"),
+    "opt_iv_term": ("IV term structure", "Options", "pct"),
+    "fut_basis_ann": ("Nifty futures basis (annualised)", "Options", "pct"),
+    "opt_put_oi_chg_pct": ("Put OI change", "Options", "pct"),
+    "opt2_iv_minus_rv": ("Option IV minus realised vol", "Options", "pct"),
+    "opt2_gex_proxy": ("Option gamma exposure proxy", "Options", "num"),
+    "poi_fii_fut_net_ratio": ("FII index-futures net ratio", "Positioning", "num"),
+    "poi_fii_fut_net_chg5": ("FII futures net 5d change", "Positioning", "num"),
+    "flow_fpi_net_21d_z": ("FPI 21d flow z-score", "Flows", "num"),
+    "flow_fpi_net_1d": ("FPI 1d net flow", "Flows", "crore"),
+    "flow_dii_cash_net_1d": ("DII cash net 1d", "Flows", "crore"),
+    "flow_fii_cash_net_1d": ("FII cash net 1d", "Flows", "crore"),
+    "breadth_net_adv_dec": ("Breadth net advance-decline", "Breadth", "num"),
+    "breadth_pct_above_50dma": ("Breadth above 50-DMA", "Breadth", "pct"),
+    "breadth_above_50_chg5": ("Breadth above 50-DMA 5d change", "Breadth", "pct"),
+    "breadth_dispersion21": ("Cross-sectional dispersion 21d", "Breadth", "pct"),
+    "midcap_rs21": ("Midcap 50 21d relative strength", "Breadth", "pct"),
+    "cbreadth_cap_concentration": ("Constituent weight HHI", "Breadth", "num"),
+    "cbreadth_eq_vs_cap_21": ("Equal vs cap-weight 21d", "Breadth", "pct"),
+    "cbreadth_up_vol_ratio21": ("Up/down volume ratio (log)", "Breadth", "num"),
+    "etf_nbees_flow21": ("NIFTYBEES signed flow proxy 21d", "ETFs", "num"),
+    "etf_nbees_turnover_z21": ("NIFTYBEES turnover z-score", "ETFs", "num"),
+    "sfut_oi_chg_breadth": ("Stock futures OI-increase breadth", "Stock F&O", "pct"),
+    "sfut_basis_med_ann": ("Stock futures median basis (ann.)", "Stock F&O", "pct"),
+    "trend_dist": ("Distance vs 200-DMA", "Trend", "pct"),
+    "ret252": ("Trailing 252d drift (annualised)", "Trend", "pct_ann"),
+    "mom21_z": ("21d momentum z-score", "Trend", "num"),
+    "rsi_c": ("RSI centred (RSI-50)/50", "Trend", "num"),
+}
+
+
+def _impact_lookup() -> dict:
+    fp = NEWS_LLM_DIR / "news_factor_impact.csv"
+    if not fp.exists():
+        return {}
+    try:
+        df = pd.read_csv(fp)
+        df = df[df["period"] == "eval"]
+        out = {}
+        for r in df.itertuples():
+            d = out.setdefault(str(r.feature), {
+                "group": r.group, "rank_ic": {}, "pearson_ic": {}, "high_low_pct": {}})
+            h = str(int(r.horizon))
+            d["rank_ic"][h] = _num(r.rank_ic, 4)
+            d["pearson_ic"][h] = _num(r.pearson_ic, 4)
+            d["high_low_pct"][h] = _num(r.high_low_pct, 3)
+        return out
+    except Exception:
+        return {}
+
+
+def build_active_factor_block(features: pd.DataFrame, impact_lookup: dict) -> list:
+    if features is None or features.empty:
+        return []
+    last = features.iloc[-1]
+    prev = features.iloc[-2] if len(features) > 1 else last
+    prev5 = features.iloc[-6] if len(features) > 5 else last
+    rows = []
+    for fid, (label, group, fmt) in FACTOR_META.items():
+        if fid not in features.columns:
+            continue
+        try:
+            v = float(last.get(fid, np.nan))
+        except Exception:
+            continue
+        if not np.isfinite(v):
+            continue
+        def diff(other):
+            try:
+                ov = float(other.get(fid, np.nan))
+                return _num(v - ov, 5) if np.isfinite(ov) else None
+            except Exception:
+                return None
+        imp = impact_lookup.get(fid, {})
+        rows.append({
+            "id": fid, "label": label, "group": group, "format": fmt,
+            "value": _num(v, 5), "chg_1d": diff(prev), "chg_5d": diff(prev5),
+            "rank_ic": imp.get("rank_ic", {}), "high_low_pct": imp.get("high_low_pct", {}),
+        })
+    return rows
+
+
 # ---------------------------------------------------------------------------
 # Probabilistic forecast
 # ---------------------------------------------------------------------------
@@ -397,6 +507,14 @@ def build_signals(nifty, features, meta, last_feat):
         {"Positive (top quintile)": lambda s: s > 0.10, "Neutral": lambda s: (s >= -0.10) & (s <= 0.10),
          "Negative (<-0.10)": lambda s: s < -0.10},
         "Google News RSS headlines (20k+ scored, 2012-2026)")
+    if "llm_sent_21d" in features.columns and float(features["llm_sent_21d"].abs().sum()) > 0:
+        add_daily_signal(
+            "llm_news", "LLM news sentiment (21-day)", "News", "llm_sent_21d",
+            "21-day average point-in-time LLM sentiment score of Nifty/Sensex headlines (OpenCode Go Claude Haiku 5.5), lagged one trading day.",
+            "News sentiment is contrarian at 1-3 months in the 2018-2026 walk-forward test: very positive sentiment has historically faded and very negative sentiment marked capitulation zones. Stronger at 21-63 days than 1 day, and not a standalone trading signal.",
+            {"Positive (>0.025)": lambda s: s > 0.025, "Neutral": lambda s: (s >= -0.025) & (s <= 0.025),
+             "Negative (<-0.025)": lambda s: s < -0.025},
+            "OpenCode Go LLM-scored headlines (20,526 headlines 2012-2026), lagged 1 trading day")
     add_daily_signal(
         "fpi_flow", "FPI 21-day flow z-score", "Flows", "flow_fpi_net_21d_z",
         "Z-score of 21-day cumulative NSDL foreign portfolio equity net flows.",
@@ -730,44 +848,95 @@ def build_breadth_macro_block(nifty, features, macro_df, sectors):
     }
 
 
-def build_news_events_block(nifty):
-    out = {"latest": [], "daily": [], "event_study": [], "event_counts": [], "summary": {}}
+def build_news_events_block(nifty, features=None):
+    out = {"latest": [], "daily": [], "event_study": [], "event_counts": [],
+           "summary": {}, "llm_daily": [], "factor_impact": [],
+           "model_ablation": [], "prob_ablation": [], "short_term": [],
+           "short_term_strategy": [], "strategy_summary": [],
+           "score_quality": {}, "cutoff_audit": {}, "active_live": []}
+    score_quality = {}
     if HEADLINES_PATH.exists():
         try:
+            from nifty_improve.llm_sentiment import LLM_DAILY_PATH, merge_scores
             h = pd.read_csv(HEADLINES_PATH, parse_dates=["date"])
             h = h.sort_values("date", ascending=False)
-            latest = h.head(120).copy()
+            scored = merge_scores(h)
+            if "llm_sent" not in scored.columns:
+                scored["llm_sent"] = np.nan
+                scored["llm_conf"] = np.nan
+            latest = scored.head(120).copy()
             latest["events"] = latest["events"].fillna("").astype(str).map(
                 lambda s: [e for e in s.split("|") if e])
             latest["link"] = latest["link"].fillna("")
             latest["source"] = latest["source"].fillna("")
             latest["date"] = latest["date"].dt.strftime("%Y-%m-%d")
-            out["latest"] = latest[["date", "title", "source", "link", "sent_norm", "score", "events"]].to_dict(orient="records")
+            latest["llm_sent"] = pd.to_numeric(latest["llm_sent"], errors="coerce")
+            latest["llm_conf"] = pd.to_numeric(latest["llm_conf"], errors="coerce")
+            out["latest"] = [{
+                "date": r["date"], "title": r["title"], "source": r["source"],
+                "link": r["link"], "sent_norm": _num(r["sent_norm"], 4),
+                "score": _num(r["score"], 3), "events": r["events"],
+                "llm_sent": _num(r["llm_sent"], 3), "llm_conf": _num(r["llm_conf"], 3),
+            } for _, r in latest.iterrows()]
             ev = h["events"].fillna("").astype(str)
             counts = ev.str.split("|").explode()
             counts = counts[counts != ""].value_counts().head(12)
             out["event_counts"] = [{"event": k.replace("ev_", ""), "count": int(v)} for k, v in counts.items()]
             last_day = h["date"].max()
-            recent = h[h["date"] >= last_day - pd.Timedelta(days=3)]
-            out["summary"] = {
+            recent = scored[scored["date"] >= last_day - pd.Timedelta(days=3)]
+            eval_sc = scored[scored["date"] >= pd.Timestamp("2018-01-01")]
+            summary = {
                 "total_headlines": int(len(h)),
                 "latest_date": last_day.strftime("%Y-%m-%d"),
                 "recent_count": int(len(recent)),
                 "recent_mean_sentiment": _num(recent["sent_norm"].mean(), 3),
                 "positive_share": _pct((h["sent_norm"] > 0).mean(), 1),
                 "negative_share": _pct((h["sent_norm"] < 0).mean(), 1),
+                "llm_scored": int(scored["llm_sent"].notna().sum()),
+                "llm_recent_mean_sentiment": _num(recent["llm_sent"].dropna().mean(), 3)
+                if recent["llm_sent"].notna().any() else None,
+                "llm_recent_mean_conf": _num(recent["llm_conf"].dropna().mean(), 3)
+                if recent["llm_conf"].notna().any() else None,
+                "llm_recent_relevant_count": int((recent["llm_conf"].fillna(0) >= 0.25).sum()),
+                "llm_recent_count": int(recent["llm_sent"].notna().sum()),
+                "llm_relevant_share_pct": _pct((scored["llm_conf"].fillna(0) >= 0.25).mean(), 1),
+                "llm_lexicon_corr_eval": _num(eval_sc["llm_sent"].corr(eval_sc["sent_norm"]), 3)
+                if eval_sc["llm_sent"].notna().any() else None,
             }
-        except Exception:
-            pass
+            out["summary"] = summary
+        except Exception as exc:
+            print(f"  news block warning: {exc}")
     if NEWS_DAILY_PATH.exists():
         try:
             nd = pd.read_csv(NEWS_DAILY_PATH, index_col=0, parse_dates=True).tail(180)
-            out["daily"] = [{
-                "date": dt.strftime("%Y-%m-%d"),
-                "news_sent": _num(row["news_sent"], 3),
-                "news_sent_5d": _num(row["news_sent_5d"], 3),
-                "news_count": _num(row["news_count"], 1),
-            } for dt, row in nd.iterrows()]
+            lmap = {}
+            if (IMPROVED_DIR / "news_llm_daily.csv").exists():
+                ld = pd.read_csv(IMPROVED_DIR / "news_llm_daily.csv", index_col=0, parse_dates=True)
+                for dt, row in ld.iterrows():
+                    lmap[pd.Timestamp(dt).normalize()] = row
+            rows = []
+            for dt, row in nd.iterrows():
+                lr = lmap.get(pd.Timestamp(dt).normalize())
+                rows.append({
+                    "date": dt.strftime("%Y-%m-%d"),
+                    "news_sent": _num(row["news_sent"], 3),
+                    "news_sent_5d": _num(row["news_sent_5d"], 3),
+                    "news_count": _num(row["news_count"], 1),
+                    "llm_sent": _num(lr.get("llm_sent"), 3) if lr is not None else None,
+                    "llm_sent_5d": _num(lr.get("llm_sent_5d"), 3) if lr is not None else None,
+                    "llm_rel_count": _num(lr.get("llm_rel_count"), 1) if lr is not None else None,
+                })
+            out["daily"] = rows
+            if lmap:
+                lds = sorted(lmap.items())[-180:]
+                out["llm_daily"] = [{
+                    "date": pd.Timestamp(dt).strftime("%Y-%m-%d"),
+                    "llm_sent": _num(r.get("llm_sent"), 3),
+                    "llm_sent_5d": _num(r.get("llm_sent_5d"), 3),
+                    "llm_sent_21d": _num(r.get("llm_sent_21d"), 3),
+                    "llm_conf": _num(r.get("llm_conf"), 3),
+                    "llm_rel_count": _num(r.get("llm_rel_count"), 1),
+                } for dt, r in lds]
         except Exception:
             pass
     ev_path = IMPROVED_DIR / "news_event_study.csv"
@@ -777,6 +946,40 @@ def build_news_events_block(nifty):
             out["event_study"] = _records(es)
         except Exception:
             pass
+    # V4 news/LLM backtest outputs
+    try:
+        if (NEWS_LLM_DIR / "news_factor_impact.csv").exists():
+            fi = pd.read_csv(NEWS_LLM_DIR / "news_factor_impact.csv")
+            out["factor_impact"] = _records(fi[fi["period"] == "eval"].copy())
+        if (NEWS_LLM_DIR / "news_model_ablation.csv").exists():
+            ab = pd.read_csv(NEWS_LLM_DIR / "news_model_ablation.csv")
+            keep = ["gated", "hedge_1m", "ens_resid", "ens_lex", "ens_llm",
+                    "ens_llmrel", "ens_both", "resid_opt_lex_d0.5",
+                    "resid_opt_llm_d0.5", "resid_opt_llmrel_d0.5"]
+            ab = ab[(ab["period"] == "eval") & (ab["variant"].isin(keep))].copy()
+            ab["raw_mape"] = np.nan
+            out["model_ablation"] = _records(ab)
+        if (NEWS_LLM_DIR / "news_prob_ablation.csv").exists():
+            pb = pd.read_csv(NEWS_LLM_DIR / "news_prob_ablation.csv")
+            out["prob_ablation"] = _records(pb[pb["period"] == "eval"].copy())
+        if (NEWS_LLM_DIR / "news_short_term_backtest.csv").exists():
+            out["short_term"] = _records(pd.read_csv(NEWS_LLM_DIR / "news_short_term_backtest.csv"))
+        if (NEWS_LLM_DIR / "news_short_term_strategy.csv").exists():
+            out["short_term_strategy"] = _records(pd.read_csv(NEWS_LLM_DIR / "news_short_term_strategy.csv"))
+        if (NEWS_LLM_DIR / "news_strategy_summary.csv").exists():
+            st = pd.read_csv(NEWS_LLM_DIR / "news_strategy_summary.csv")
+            out["strategy_summary"] = _records(st[st["period"] == "eval"].copy())
+        if (NEWS_LLM_DIR / "score_quality.json").exists():
+            score_quality = json.loads((NEWS_LLM_DIR / "score_quality.json").read_text(encoding="utf-8"))
+            out["score_quality"] = score_quality
+        if (NEWS_LLM_DIR / "cutoff_audit.json").exists():
+            out["cutoff_audit"] = json.loads((NEWS_LLM_DIR / "cutoff_audit.json").read_text(encoding="utf-8"))
+    except Exception as exc:
+        print(f"  news backtest block warning: {exc}")
+    try:
+        out["active_live"] = build_active_factor_block(features, _impact_lookup())
+    except Exception as exc:
+        print(f"  active factor block warning: {exc}")
     return out
 
 
@@ -1084,7 +1287,7 @@ def main():
     signals = build_signals(nifty, features, meta, last_feat)
     options = build_options_block(nifty, features)
     breadth_macro = build_breadth_macro_block(nifty, features, macro_df, sectors)
-    news = build_news_events_block(nifty)
+    news = build_news_events_block(nifty, features)
     try:
         constituents = build_live_constituent_block(last_date)
     except Exception as exc:
@@ -1117,6 +1320,22 @@ def main():
     options["history"] = deriv_hist
 
     details = build_details()
+    details["news_llm"] = {
+        "title": "LLM news sentiment (OpenCode Go)",
+        "definition": "Point-in-time sentiment scoring of Nifty/Sensex headlines by Claude Haiku 5.5 via OpenCode Go. Each headline gets a score in [-1, 1] for expected 1-5 day Indian equity impact and a confidence/relevance score 0-1, judged only from the headline text with no future information in the prompt.",
+        "interpretation": "In the 2018-2026 walk-forward test LLM sentiment had a modest contrarian signal at 21-63 days (similar to the lexicon but cleaner and with relevance confidence); 1-day/5-day causal ridge models did not beat a naive forecast, and adding news to the V2 residual stack did not reliably improve the headline model. Treat news as a fade/attention overlay, not a standalone alpha source.",
+        "source": "OpenCode Go LLM (claude-haiku-5-5) scoring of 20,526 Google News RSS / direct RSS headlines; strict retroactive cutoff (daily features lagged one trading day)",
+        "how": "Daily headline mean, confidence-weighted mean, rolling 3/5/21-day averages, relevant-headline count (confidence >= 0.25), positive/negative ratios and confidence. Model/impact evaluation uses walk-forward origins and causal rolling-tercile contrarian strategies (5bp cost per position change).",
+        "caveat": "LLM scoring retains model priors and may contain parametric knowledge of historical events; prompts hide dates and outcomes and only include the headline text. The 21-day contrarian strategy t-stat is about 1.0 (weak evidence), and overlapping daily return ICs overstate effective sample size.",
+    }
+    details["active_factors"] = {
+        "title": "Active factor monitor",
+        "definition": "Live readings of the daily-changing market factors (news, volatility, options positioning, FII/DII flows, breadth, global rates/risk, ETFs, stock F&O) with their historical 2018-2026 rank information coefficient at 1D/5D/21D/63D horizons.",
+        "interpretation": "Short horizons (1D/5D) are dominated by fast risk/positioning moves (e.g., US 5Y yield change, Asia returns, DII flows), while 21D/63D show stronger mean-reversion/contrarian effects from trailing returns, concentration and news sentiment. Rank IC is descriptive, not a guarantee.",
+        "source": "Nifty/Sector/Macro daily data, NSE F&O bhavcopy, participant OI, NSDL FPI / provisional FII-DII flows, ETFs, global cross-asset, constituent breadth and LLM news features",
+        "how": "Rank IC = Spearman correlation between feature at close t (news lagged one trading day) and forward Nifty log return over h sessions, evaluation 2018-2026. High-minus-low tercile spread is the mean forward return difference between top and bottom thirds of the feature.",
+        "caveat": "Overlapping horizons (21D/63D) reduce independent observations; relationships vary by regime and feature definitions change over time. Monitor is for context, not a mechanical trading rule.",
+    }
     details["stock_aggregation"] = {
         "title": "Stock-level Kronos aggregation",
         "definition": "Each Nifty 50 constituent is forecast individually with batched Kronos-base (256-bar context), then combined using point-in-time index membership and free-float weights to produce aggregate predicted return, breadth, dispersion, sector contributions and a covariance-aware range.",
@@ -1158,15 +1377,17 @@ def main():
         {"name": "Macro / global", "vendor": "Yahoo Finance (India VIX, S&P 500, Nasdaq, USD/INR, crude, gold, US 10Y, DXY)", "cadence": "Daily; US series lagged 1 trading day", "latest": last_date.strftime("%Y-%m-%d"),
          "coverage": "2007-2026", "used_for": "Macro features and risk regime context"},
         {"name": "News", "vendor": "Google News RSS + Economic Times, Moneycontrol, Business Standard, LiveMint, BusinessLine RSS", "cadence": "Live fetch; historical monthly archive", "latest": news.get("summary", {}).get("latest_date", last_date.strftime("%Y-%m-%d")),
-         "coverage": "20,205 scored headlines 2012-2026 + 2026 live", "used_for": "Sentiment, attention and event tags"},
+         "coverage": "20,526 lexicon-scored headlines 2012-2026 + live; all 20,526 also LLM-scored", "used_for": "Lexicon sentiment, attention, event tags and news backtests"},
+        {"name": "LLM news sentiment", "vendor": "OpenCode Go (claude-haiku-5-5) via local OpenCode service / OPENCODE_GO_API_KEY", "cadence": "Incremental live scoring + full archive cache", "latest": news.get("summary", {}).get("latest_date", last_date.strftime("%Y-%m-%d")),
+         "coverage": "20,526 headlines scored point-in-time (title only, no date/outcome in prompt); daily features lagged one trading day", "used_for": "Live LLM sentiment, news relevance/confidence, experimental 21D contrarian overlay, news backtest comparison"},
     ]
 
     methodology = {
         "title": "Methodology, validation and limitations",
         "summary": (
             "This dashboard combines a Kronos-based central forecast path with V2 adaptive experts, options/F&O positioning, "
-            "breadth, macro and news features, plus V3 research on stock-level constituent aggregation and orthogonal data. "
-            "Forecasts are intentionally presented as probability distributions and ranges, not deterministic point predictions."
+            "breadth, macro and news features, V3 research on stock-level constituent aggregation and orthogonal data, and V4 "
+            "LLM-scored news sentiment. Forecasts are intentionally presented as probability distributions and ranges, not deterministic point predictions."
         ),
         "sections": [
             {"heading": "Central forecast",
@@ -1179,14 +1400,12 @@ def main():
              "body": "Walk-forward evaluation on 2018-2026 origins (73 one-month, 36 three-month forecasts) with all losses trained only on forecasts whose end_date <= origin_date. V3 re-tests all 223 origins on the same protocol, including causal BMA expert weights based only on prior ended-forecast MAPE. Foreign flow series lagged one trading day; EOD option bhavcopy/participant OI used for the next session. Metrics: median path MAPE, direction, ±2% hit, beat-naive, Brier score, pinball loss, interval coverage and calibration bins."},
             {"heading": "What the evidence shows",
              "body": "The models have only modest directional edge over flat/drift baselines. 3m V2 models improve median MAPE from 3.42% (gated) to 2.84% (residual ensemble) and direction to 61-64%, with options/breadth features carrying most incremental signal. 1m adaptive hedge improves median MAPE modestly from 1.88% to 1.80% with ±2% hit ~40%. V3 stock aggregation and Phase-3 data did not reliably beat these: best new 1m stock variant was 1.82% median MAPE (higher direction 63.0% and ±2% hit 42.5%), best new 3m stock variant 2.91% (higher ±2% hit 19.4%), and Brier differences were within noise (1m 0.236 vs 0.239; 3m 0.217 vs 0.218 on n=32). The causal BMA blend was worse (1.98% / 3.02%). Therefore the V2 central model and 25/75 probability mixture remain the live headline forecast; V3 data are retained for attribution and shown openly in the backtest table and the Constituents & stocks page. Probabilistic skill vs climatology remains near zero — do not treat probabilities as strong alpha."},
+            {"heading": "News & LLM sentiment (V4 backtest)",
+             "body": "All 20,526 headlines were scored point-in-time by Claude Haiku 5.5 via OpenCode Go (score -1..+1 for 1-5 day Indian equity impact + confidence; title only, no date/outcome in prompt). LLM vs lexicon agreement is 0.64; LLM flags 40% of headlines as relevant (confidence >= 0.25) versus lexicon scoring everything. Strict retroactive cutoff (daily features lagged one trading day) 2018-2026 eval: LLM sentiment has a modest contrarian signal that grows with horizon — 21D rank IC -0.076 vs lexicon -0.048; 63D -0.092 vs -0.090; 5D -0.070 (attention/relevant count) vs -0.062; 1D near zero. A causal rolling-tercile contrarian strategy on LLM 21D sentiment produced +45.9% net cumulative return at 21D (Sharpe 0.35, t≈1.0) vs -23.6% (Sharpe -0.12) for lexicon; evidence is weak and gross of larger real-world frictions. Adding lexicon/LLM blocks to the V2 residual stack did not reliably beat V2 (3M ens_lex 2.71% median MAPE but direction fell to 50%; ens_llm 3.04%; 1M all news ensembles >2.1% vs V2 hedge 1.80%), and causal 1D/5D daily ridge models did not beat a naive forecast. Decision: V2 headline forecast unchanged; LLM sentiment is implemented in the live dashboard (headlines, sentiment trend, signal, horizon impact table, active-factor monitor) and as an experimental contrarian overlay, not as a headline model input."},
             {"heading": "Known failure modes",
-             "body": "Regime breaks and sharp reversals (e.g., November 2026 +13.4% rally after a bear regime) are not caught by backward-looking weights or stationary historical residuals; bands can fail badly. Raw Kronos paths have a persistent bearish bias (raw 1m end bias -3.6% in eval), which also appears in raw stock-level forecasts; the V2 overlay/hedge adjusts for it but raw constituent aggregate returns should not be read as index targets. Overlapping walk-forward windows inflate apparent sample size; 3m evaluation has only 36 origins. No transaction costs, slippage or position sizing are modeled."},
+             "body": "Regime breaks and sharp reversals (e.g., November 2026 +13.4% rally after a bear regime) are not caught by backward-looking weights or stationary historical residuals; bands can fail badly. Raw Kronos paths have a persistent bearish bias (raw 1m end bias -3.6% in eval), which also appears in raw stock-level forecasts; the V2 overlay/hedge adjusts for it but raw constituent aggregate returns should not be read as index targets. Overlapping walk-forward windows inflate apparent sample size; 3m evaluation has only 36 origins. LLM scores may carry model priors about historical events even though dates/outcomes are hidden; news strategy t-stats are weak. No transaction costs, slippage or position sizing are modeled."},
             {"heading": "Data timing & caveats",
-             "body": "Option-chain/participant OI and stock F&O bhavcopy are end-of-day data used for the next session; FPI flows and news are lagged one day; US/global instruments are lagged one trading day. News sentiment is rule-based, not a transformer. Breadth uses point-in-time membership for constituent breadth and a legacy current-membership proxy for the original 49-stock breadth block. Participant OI coverage is incomplete in early development years; DII cash-flow history is only 2026. Free-float weights use latest float-share counts x historical prices (approximation to official Nifty weights); India 10-year G-sec daily history was not available from a free reliable endpoint, so global yield-curve factors are used instead. All outputs are research, not investment advice."},
-            {"heading": "Known failure modes",
-             "body": "Regime breaks and sharp reversals (e.g., November 2026 +13.4% rally after a bear regime) are not caught by backward-looking weights or stationary historical residuals; bands can fail badly. Overlapping walk-forward windows inflate apparent sample size; 3m evaluation has only 36 origins. No transaction costs, slippage or position sizing are modeled."},
-            {"heading": "Data timing & caveats",
-             "body": "Option-chain/participant OI are end-of-day data used for the next session; FPI flows are lagged one day. News sentiment is rule-based, not a transformer. Breadth uses current Nifty 50 membership. Participant OI coverage is incomplete in early development years; DII cash-flow history is only 2026. All outputs are research, not investment advice."},
+             "body": "Option-chain/participant OI and stock F&O bhavcopy are end-of-day data used for the next session; FPI flows and news (lexicon and LLM) are lagged one day; US/global instruments are lagged one trading day. Breadth uses point-in-time membership for constituent breadth and a legacy current-membership proxy for the original 49-stock breadth block. Participant OI coverage is incomplete in early development years; DII cash-flow history is only 2026. Free-float weights use latest float-share counts x historical prices (approximation to official Nifty weights); India 10-year G-sec daily history was not available from a free reliable endpoint, so global yield-curve factors are used instead. All outputs are research, not investment advice."},
         ],
     }
 
