@@ -51,7 +51,12 @@ Rebuild the dataset after refreshing underlying data/models:
 - All charts have hover tooltips.
 - Horizon segmented control updates the outlook, distribution and fan chart.
 - Theme toggle (dark/light) persists locally; hash URLs (`#forecast`, `#derivatives`, `#backtest`, …) are linkable.
-- Header "Reload" refetches `/api/data`; `POST /api/refresh` triggers `build_data` server-side.
+- **Refresh center (top-right refresh icon)**:
+  - **Reload dashboard snapshot** — refetch current `data.json` instantly.
+  - **Rebuild dashboard from local caches** — runs `build_data` server-side (~5–15s), no network or forecast rerun.
+  - **Refetch live data + rerun forecasts** — refreshes Nifty/sector/macro/breadth, NSE option bhavcopy, participant OI, FPI/FII-DII flows, live RSS news; reruns 21d/30d/63d Kronos forecasts; rebuilds dashboard. Runs as a background job with live progress bar, job log, and auto-reload on completion (~1–3 min, needs internet + GPU/CPU inference). Source freshness table shows latest data date and cache update time for each dataset.
+  - Background job survives closing the drawer; the top bar shows sync progress; page reload detects a running job from the server.
+- **API endpoints**: `GET /api/data`, `GET /api/status`, `POST /api/jobs` (`{"mode":"rebuild"|"refetch"}`), `GET /api/jobs/current`, `GET /api/jobs/<id>`, `POST /api/refresh` (alias).
 - Responsive layout for desktop and mobile.
 
 ## Notes

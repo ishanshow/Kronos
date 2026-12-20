@@ -189,13 +189,30 @@ def build_forecast_block(nifty, features, meta, v2f, last_close):
                 "V2 adaptive hedge path, first 5 sessions; residual distribution scaled from 21d calibration.")
     add_horizon("1m", "Next 1 month (21 sessions)", "1M", dates21, central21, z21,
                 "V2 adaptive hedge (recommended 1-month model) + 25% model / 75% climatology mixture.")
-    dec_mask = dates30 <= pd.Timestamp("2026-12-31")
-    add_horizon("dec_end", "Till December end (31 Dec 2026)", "DEC END",
+    def _last_bday_of_month(ts):
+        ts = pd.Timestamp(ts)
+        start = ts.to_period("M").to_timestamp()
+        end = ts.to_period("M").to_timestamp("M")
+        bd = pd.bdate_range(start=start, end=end)
+        return bd[-1] if len(bd) else end
+
+    cur_month_end = _last_bday_of_month(last_date)
+    next_month_end = _last_bday_of_month((last_date.to_period("M") + 1).to_timestamp())
+    dec_mask = dates30 <= cur_month_end
+    jan_mask = (dates30 > cur_month_end) & (dates30 <= next_month_end)
+    if not jan_mask.any():
+        # forecast path may not reach next month end if run very early in the month
+        jan_mask = dates30 > cur_month_end
+    cur_label = cur_month_end.strftime("%B")
+    next_label = next_month_end.strftime("%B")
+    add_horizon("dec_end", f"Till {cur_label} end ({cur_month_end.strftime('%d %b %Y')})",
+                f"{cur_month_end.strftime('%b').upper()} END",
                 dates30[dec_mask], central30[dec_mask], z21,
-                "V2 adaptive hedge path sliced to December end; probability distribution scaled to 9 business days.")
-    add_horizon("jan_end", "Till January end (29 Jan 2027)", "JAN END",
-                dates30, central30, z21,
-                "V2 adaptive hedge extended to end-January; horizon beyond validated 21 sessions, wider uncertainty.")
+                f"V2 adaptive hedge path sliced to {cur_label} end; distribution horizon-scaled to remaining business days.")
+    add_horizon("jan_end", f"Till {next_label} end ({next_month_end.strftime('%d %b %Y')})",
+                f"{next_month_end.strftime('%b').upper()} END",
+                dates30[jan_mask], central30[jan_mask], z21,
+                f"V2 adaptive hedge extended to {next_label} end; horizon beyond validated 21 sessions, wider uncertainty.")
     add_horizon("3m", "Next 3 months (63 sessions)", "3M", dates63, central63, z63,
                 "V2 residual ensemble on gated overlay (options+breadth+participant residual stack) + probability mixture.")
     return horizons, {

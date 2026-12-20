@@ -16,6 +16,12 @@ const S = {
   backtestShowAll: false,
   macroSeries: "vix",
   rendered: {},
+  drawerMode: null,
+  syncStatus: null,
+  currentJob: null,
+  pollTimer: null,
+  lastHandledJob: null,
+  lastHandledError: null,
 };
 const CHART_FNS = {};
 let chartHoverBound = null;
@@ -592,7 +598,8 @@ function switchView(view) {
 }
 
 /* ---------------- drawer / details ---------------- */
-function openDrawer(eyebrow, title, html) {
+function openDrawer(eyebrow, title, html, mode = "detail") {
+  S.drawerMode = mode;
   $("#drawerEyebrow").textContent = eyebrow || "Details";
   $("#drawerTitle").textContent = title || "";
   $("#drawerBody").innerHTML = html;
@@ -601,9 +608,11 @@ function openDrawer(eyebrow, title, html) {
   $("#drawerBackdrop").classList.add("open");
 }
 function closeDrawer() {
+  S.drawerMode = null;
   $("#drawer").classList.remove("open");
   $("#drawer").setAttribute("aria-hidden", "true");
   $("#drawerBackdrop").classList.remove("open");
+  if (!(S.currentJob && S.currentJob.status === "running")) stopSyncPolling();
 }
 function detailHTML(d) {
   const blocks = [];
@@ -671,6 +680,198 @@ function openGlossary() {
   const html = `<div class="note">Click any topic to open its full definition, source and caveats.</div>
     <div class="kv-grid">${entries.map(([k, d]) => `<div class="kv clickable" data-detail="${esc(k)}"><div class="k">${esc(d.title)}</div><div class="v" style="font-size:12px;font-weight:500">${esc((d.definition || "").slice(0, 90))}…</div></div>`).join("")}</div>`;
   openDrawer("Knowledge base", "All metrics, data & methodology", html);
+}
+
+/* ---------------- sync / refresh center ---------------- */
+function jobLogHTML(lines) {
+  return (lines || []).map(line => {
+    let cls = "";
+    if (/^(ERROR|Traceback)/.test(line)) cls = "err";
+    else if (/^WARN/.test(line)) cls = "warn";
+    else if (/^(\[ok\]|DONE|Refetch completed)/.test(line)) cls = "ok";
+    return `<span class="${cls}">${esc(line)}</span>`;
+  }).join("\n");
+}
+function renderSyncContent() {
+  const body = $("#syncBody");
+  if (!body) return;
+  const st = S.syncStatus || {};
+  const meta = st.data_meta || S.data.meta || {};
+  const job = S.currentJob;
+  const running = !!(job && job.status === "running");
+  const disabled = running ? "disabled" : "";
+  const statusPill = running
+    ? `<span class="pill blue">Running</span>`
+    : job && job.status === "success" ? `<span class="pill green">Completed</span>`
+      : job && job.status === "error" ? `<span class="pill red">Failed</span>` : "";
+  let jobHTML = "";
+  if (job) {
+    const pct = clamp(Number(job.progress) || 0, 0, 100);
+    const modeLabel = job.mode === "refetch" ? "Refetch live data + forecasts" : "Rebuild from cache";
+    jobHTML = `
+      <div class="detail-block">
+        <div class="sync-action-top" style="margin-bottom:6px"><span>${esc(modeLabel)} ${statusPill}</span>
+          <span class="small muted">${job.duration_s != null ? fnum(job.duration_s, 1) + "s" : ""}</span></div>
+        <div class="progress-track"><div class="progress-fill ${job.status === "error" ? "error" : ""}" style="width:${pct}%"></div></div>
+        <div class="progress-meta"><span>${esc(job.step_label || job.status)}</span><span>${pct.toFixed(0)}% · step ${job.step_index || 0}/${job.total_steps || 1}</span></div>
+        <div class="small muted" style="margin-top:6px">Started ${esc(job.started_at || "—")}${job.finished_at ? " · Finished " + esc(job.finished_at) : ""}</div>
+        ${job.error ? `<div class="note amber" style="margin-top:8px">${esc(job.error)}</div>` : ""}
+        ${job.logs && job.logs.length ? `<div style="margin-top:10px"><div class="detail-label">Job log</div><pre class="job-log" id="jobLog">${jobLogHTML(job.logs)}</pre></div>` : ""}
+      </div>`;
+  } else {
+    jobHTML = `<div class="note">No sync job has run in this server session yet. Use <b>Reload</b>, <b>Rebuild from cache</b>, or <b>Refetch live data</b> above.</div>`;
+  }
+  const sources = st.sources || [];
+  const sourceRows = sources.map(s => {
+    const dotCls = !s.exists ? "missing" : s.latest ? "" : "stale";
+    const state = !s.exists ? "missing" : s.latest ? "available" : "stale";
+    return `<tr><td><span class="fresh-dot ${dotCls}"></span>${esc(s.name)}</td>
+      <td class="num">${esc(s.latest || "—")}</td>
+      <td class="num">${esc(s.updated || "—")}</td>
+      <td>${esc(state)}</td></tr>`;
+  }).join("");
+  body.innerHTML = `
+    <div class="detail-block">
+      <div class="detail-label">Current snapshot</div>
+      <div class="kv-grid">
+        <div class="kv"><div class="k">Origin date</div><div class="v">${esc(meta.origin_date || S.data.market.origin_date)}</div></div>
+        <div class="kv"><div class="k">Last close</div><div class="v">${fmtPrice(S.data.market.last_close, 0)}</div></div>
+        <div class="kv"><div class="k">Generated at</div><div class="v">${esc(meta.generated_at || "—")}</div></div>
+        <div class="kv"><div class="k">Probability mixture</div><div class="v">${(meta.model_weight != null ? meta.model_weight * 100 : 25).toFixed(0)}% model / ${(meta.model_weight != null ? (1 - meta.model_weight) * 100 : 75).toFixed(0)}% climatology</div></div>
+      </div>
+    </div>
+
+    <div>
+      <div class="sync-section-title">Refresh & refetch actions</div>
+      <div class="sync-actions">
+        <button class="sync-action" data-sync-action="reload" ${disabled}>
+          <div class="sync-action-top"><span>Reload dashboard snapshot</span><span class="pill blue">Instant</span></div>
+          <div class="sync-action-desc">Refetch the current <code>data.json</code> from the server. No rebuild, no network download.</div>
+        </button>
+        <button class="sync-action" data-sync-action="rebuild" ${disabled}>
+          <div class="sync-action-top"><span>Rebuild dashboard from local caches</span><span class="pill blue">~5–15s</span></div>
+          <div class="sync-action-desc">Re-runs the dashboard dataset builder (probabilistic engine, tables, freshness) from existing local data and cached forecast files. No network or Kronos inference.</div>
+        </button>
+        <button class="sync-action primary" data-sync-action="refetch" ${disabled}>
+          <div class="sync-action-top"><span>Refetch live data + rerun forecasts</span><span class="pill amber">1–3 min</span></div>
+          <div class="sync-action-desc">Downloads latest Nifty/sector/macro prices, breadth constituents, NSE option/futures bhavcopy, participant OI, FPI/FII-DII flows and live RSS news; reruns 21d / 30d / 63d Kronos forecasts; rebuilds the dashboard. Needs internet + GPU/CPU inference time.</div>
+        </button>
+      </div>
+    </div>
+
+    ${jobHTML}
+
+    <div>
+      <div class="sync-section-title" style="display:flex;justify-content:space-between;align-items:center">
+        <span>Data source freshness</span>
+        <button class="btn ghost small" data-sync-refresh>↻ Refresh status</button>
+      </div>
+      <div class="table-wrap"><table class="data-table compact sync-source-table">
+        <thead><tr><th>Source</th><th class="num">Latest data</th><th class="num">Cache updated</th><th>State</th></tr></thead>
+        <tbody>${sourceRows || `<tr><td colspan="4">No source status available</td></tr>`}</tbody>
+      </table></div>
+      <div class="small muted" style="margin-top:8px">Server time: ${esc(st.server_time || "—")} · Data are EOD/cached; last column shows the date of the cached data, not live intraday prices.</div>
+    </div>`;
+  const logEl = $("#jobLog");
+  if (logEl) logEl.scrollTop = logEl.scrollHeight;
+}
+function updateJobTopbar(job) {
+  const pill = $("#syncState"), btn = $("#refreshBtn");
+  const running = !!(job && job.status === "running");
+  if (running) {
+    pill.classList.remove("hidden");
+    $("#syncStateText").textContent = `${job.mode === "refetch" ? "Refetching" : "Rebuilding"} ${Math.round(job.progress || 0)}%`;
+    btn.classList.add("spinning");
+  } else {
+    pill.classList.add("hidden");
+    btn.classList.remove("spinning");
+  }
+}
+function applyJob(job) {
+  const prev = S.currentJob;
+  S.currentJob = job || null;
+  updateJobTopbar(job);
+  if (!job) return;
+  if (job.status === "running") {
+    if (!S.pollTimer) startSyncPolling();
+    return;
+  }
+  const key = `${job.id}:${job.finished_at}`;
+  if (job.status === "success" && S.lastHandledJob !== key) {
+    S.lastHandledJob = key;
+    if (prev && prev.id === job.id && prev.status === "running") {
+      onJobSuccess(job);
+    }
+  } else if (job.status === "error" && S.lastHandledError !== job.id) {
+    S.lastHandledError = job.id;
+    if (prev && prev.id === job.id && prev.status === "running") {
+      showToast("Sync failed: " + (job.error || "check the job log"));
+    }
+  }
+}
+async function onJobSuccess(job) {
+  showToast(job.mode === "refetch" ? "Refetch complete — live data & forecasts updated" : "Dashboard rebuilt from cache");
+  try { await loadData(); } catch (e) { showToast("Reload after job failed: " + e.message); }
+  await refreshSyncView();
+}
+async function refreshSyncView() {
+  try {
+    const r = await fetch("/api/status?ts=" + Date.now(), { cache: "no-store" });
+    const st = await r.json();
+    S.syncStatus = st;
+    applyJob(st.job);
+    if (st.running && !S.pollTimer) startSyncPolling();
+    if (S.drawerMode === "sync") renderSyncContent();
+  } catch (e) { /* keep old status */ }
+}
+function startSyncPolling() {
+  if (S.pollTimer) return;
+  const tick = async () => {
+    try {
+      const r = await fetch("/api/jobs/current?ts=" + Date.now(), { cache: "no-store" });
+      const data = await r.json();
+      applyJob(data.job);
+      if (S.drawerMode === "sync") renderSyncContent();
+      if (!data.running && S.drawerMode !== "sync") stopSyncPolling();
+    } catch (e) { /* ignore transient */ }
+  };
+  S.pollTimer = setInterval(tick, 1000);
+  tick();
+}
+function stopSyncPolling() {
+  if (S.pollTimer) { clearInterval(S.pollTimer); S.pollTimer = null; }
+}
+async function triggerSyncAction(mode) {
+  if (mode === "reload") {
+    try {
+      await loadData();
+      showToast("Dashboard reloaded from snapshot");
+      await refreshSyncView();
+    } catch (e) { showToast("Reload failed: " + e.message); }
+    return;
+  }
+  try {
+    const r = await fetch("/api/jobs", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode }),
+    });
+    const payload = await r.json();
+    if (!r.ok) {
+      if (payload.job) applyJob(payload.job);
+      showToast(payload.error || `Could not start ${mode}`);
+      await refreshSyncView();
+      return;
+    }
+    applyJob(payload);
+    showToast(mode === "refetch" ? "Refetch started — downloading data & rerunning forecasts…" : "Rebuild started…");
+    startSyncPolling();
+    if (S.drawerMode === "sync") renderSyncContent();
+  } catch (e) { showToast("Failed to start job: " + e.message); }
+}
+function openSyncDrawer() {
+  openDrawer("Data & sync", "Refresh center", `<div id="syncBody"><div class="note">Loading data status…</div></div>`, "sync");
+  refreshSyncView();
+  startSyncPolling();
 }
 
 /* ---------------- view renderers ---------------- */
@@ -1422,10 +1623,7 @@ function bindEvents() {
   $("#menuBtn").addEventListener("click", () => $("#sidebar").classList.toggle("open"));
   $("#themeToggle").addEventListener("click", () => setTheme(S.theme === "dark" ? "light" : "dark"));
   $("#detailsBtn").addEventListener("click", openGlossary);
-  $("#refreshBtn").addEventListener("click", async () => {
-    try { showToast("Reloading…"); await loadData(); showToast("Dashboard reloaded"); }
-    catch (e) { showToast("Reload failed: " + e.message); }
-  });
+  $("#refreshBtn").addEventListener("click", openSyncDrawer);
   $("#drawerClose").addEventListener("click", closeDrawer);
   $("#drawerBackdrop").addEventListener("click", closeDrawer);
   document.addEventListener("keydown", e => { if (e.key === "Escape") closeDrawer(); });
@@ -1441,6 +1639,10 @@ function bindEvents() {
     const chip = t.closest("[data-sigcat]");
     const nfBtn = t.closest("[data-news-filter]");
     const more = t.closest("[data-news-more]");
+    const syncAction = t.closest("[data-sync-action]");
+    const syncRefresh = t.closest("[data-sync-refresh]");
+    if (syncAction) { triggerSyncAction(syncAction.dataset.syncAction); return; }
+    if (syncRefresh) { refreshSyncView(); showToast("Status refreshed"); return; }
     if (goto) { switchView(goto.dataset.goto); return; }
     if (hz) { S.horizon = hz.dataset.horizon; rerenderActiveView(); return; }
     if (chip) { S.signalCat = chip.dataset.sigcat; renderView("signals"); requestAnimationFrame(() => mountCharts($("#view-signals"))); return; }
@@ -1471,6 +1673,17 @@ async function init() {
     await loadData(true);
     $("#loading").classList.add("hidden");
     $("#app").style.visibility = "visible";
+    // detect a background job already running (or last completed job) from the server
+    try {
+      const r = await fetch("/api/jobs/current?ts=" + Date.now(), { cache: "no-store" });
+      const data = await r.json();
+      if (data.job && data.job.status !== "running") {
+        S.lastHandledJob = `${data.job.id}:${data.job.finished_at}`;
+        S.lastHandledError = data.job.id;
+      }
+      applyJob(data.job);
+      if (data.running) startSyncPolling();
+    } catch (e) { /* ignore */ }
   } catch (err) {
     $("#loading").classList.add("hidden");
     $("#errorScreen").classList.remove("hidden");

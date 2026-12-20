@@ -14,7 +14,7 @@ import pandas as pd
 
 from nifty_improve import ANALYSIS_DIR, IMPROVED_DIR
 from nifty_improve.breadth import build_breadth_features
-from nifty_improve.data import load_nifty_daily
+from nifty_improve.data import build_macro_data, build_sector_data, load_nifty_daily
 from nifty_improve.derivatives import (
     build_derivatives_features,
     build_flow_features,
@@ -36,6 +36,11 @@ def main():
     dates = sorted(dates)
     print(f"Preparing V2 data for {len(dates)} dates (latest Nifty {nifty.index[-1].date()})")
 
+    if args.refresh:
+        sectors = build_sector_data(refresh=True)
+        print(f"  sector indices refreshed: {len(sectors)}")
+        macro = build_macro_data(refresh=True)
+        print(f"  macro refreshed: {macro.shape}")
     b = build_breadth_features(nifty["close"], refresh=args.refresh)
     print(f"  breadth features: {b.shape}")
     d = build_derivatives_features(dates, nifty, refresh=args.refresh)
