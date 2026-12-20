@@ -1,0 +1,1704 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kronos-base on Nifty 50 — Comprehensive Report</title>
+<style>
+:root { --ink:#1f2937; --muted:#6b7280; --line:#e5e7eb; --accent:#b91c1c; --bg:#ffffff; --soft:#f9fafb; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--soft); color:var(--ink); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height:1.65; }
+main { max-width: 1080px; margin: 0 auto; padding: 48px 28px 80px; background:var(--bg); box-shadow: 0 0 40px rgba(0,0,0,.05); }
+h1 { font-size: 2.1rem; line-height:1.2; margin: 0 0 6px; letter-spacing:-.02em; }
+h2 { font-size: 1.55rem; margin-top: 2.4em; padding-top: .6em; border-top: 1px solid var(--line); }
+h3 { font-size: 1.2rem; margin-top: 1.8em; }
+h4 { font-size: 1.05rem; margin-top: 1.4em; }
+p { margin: .7em 0; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+table { border-collapse: collapse; width: 100%; margin: 1.2em 0; font-size: .92rem; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+th { background: #f3f4f6; font-weight: 600; }
+tr:nth-child(even) td { background: #fafafa; }
+code { background:#f3f4f6; padding: 2px 5px; border-radius: 4px; font-size: .9em; }
+pre { background:#111827; color:#f9fafb; padding: 16px; border-radius: 8px; overflow-x:auto; }
+pre code { background: transparent; color: inherit; padding: 0; }
+blockquote { margin: 1.2em 0; padding: 12px 18px; border-left: 4px solid var(--accent); background: #fef2f2; color:#374151; }
+img { max-width: 100%; height:auto; display:block; margin: 1.2em auto; border: 1px solid var(--line); border-radius: 6px; }
+hr { border:0; border-top:1px solid var(--line); margin: 2em 0; }
+ul, ol { padding-left: 1.4em; }
+li { margin: .35em 0; }
+@media print { main { box-shadow:none; max-width:none; padding:0; } h2 { page-break-after: avoid; } table, img { page-break-inside: avoid; } }
+</style></head><body><main><h1 id="kronos-base-on-nifty-50">Kronos-base on Nifty 50</h1>
+<h2 id="historical-analysis-overlay-improvements-and-a-data-backed-strategy">Historical Analysis, Overlay Improvements, and a Data-Backed Strategy</h2>
+<p><strong>Report date:</strong> 12 December 2026<br />
+<strong>Instrument:</strong> Nifty 50 index (<code>^NSEI</code>), daily bars<br />
+<strong>Model:</strong> <code>NeoQuasar/Kronos-base</code> (102.3M parameters) + <code>NeoQuasar/Kronos-Tokenizer-base</code><br />
+<strong>Data window:</strong> 17 Sep 2007 – 11 Dec 2026 (4,719 daily bars)<br />
+<strong>Forecast engine:</strong> Kronos autoregressive path generation, T=1.0, top_p=0.9, <code>sample_count=3</code>, seed 42, CPU<br />
+<strong>Study size:</strong> 923 walk-forward forecasts for the base study; 223 full-path forecasts for overlay testing</p>
+<blockquote>
+<p><strong>Scope note:</strong> This is a research and forecast-error study, not investment advice. No transaction costs, slippage, taxes, or position sizing are included. All strategy suggestions are hypotheses supported by this historical sample and must be paper-traded and independently validated.</p>
+</blockquote>
+<hr />
+<h2 id="table-of-contents">Table of Contents</h2>
+<ol>
+<li><a href="#1-executive-summary">Executive summary</a></li>
+<li><a href="#2-data-and-methodology">Data and methodology</a></li>
+<li><a href="#3-base-model-performance">Base model performance</a></li>
+<li><a href="#4-diagnosis-why-the-raw-model-fails">Diagnosis: why the raw model fails</a></li>
+<li><a href="#5-improvements-tested-and-their-impact">Improvements tested and their impact</a></li>
+<li><a href="#6-recommended-strategy">Recommended strategy</a></li>
+<li><a href="#7-implementation-blueprint">Implementation blueprint</a></li>
+<li><a href="#8-risks-limitations-and-what-would-change-the-conclusion">Risks, limitations, and what would change the conclusion</a></li>
+<li><a href="#9-next-steps">Next steps</a></li>
+<li><a href="#10-appendices">Appendices</a></li>
+</ol>
+<hr />
+<h2 id="1-executive-summary">1. Executive summary</h2>
+<h3 id="11-what-was-tested">1.1 What was tested</h3>
+<p>Kronos-base was evaluated on Nifty 50 with a strict walk-forward protocol. Each forecast saw only the preceding 256 daily bars and then recursively generated the next 5, 10, 21, 42, or 63 trading days. Weekly and monthly bars were tested as alternative "time cycles." Forecasts were compared with actual closes, a naive "last close" baseline, and a trailing-drift baseline.</p>
+<p>A second study regenerated 223 full forecast paths for 1-month and 3-month horizons and tested five families of overlays:</p>
+<ol>
+<li>rolling bias correction,</li>
+<li>trend/momentum tilt,</li>
+<li>indicator stacking with a ridge model,</li>
+<li>blending with flat and drift baselines,</li>
+<li>regime gating.</li>
+</ol>
+<h3 id="12-the-five-most-important-findings">1.2 The five most important findings</h3>
+<ol>
+<li>
+<p><strong>The raw model has a strong contrarian bias.</strong> It predicted an up move in only <strong>29.6%</strong> of daily forecasts while Nifty's actual horizon return was positive <strong>58.6%</strong> of the time. In bull regimes it predicted up only <strong>0–4%</strong> of the time; in bear regimes it predicted up <strong>96–100%</strong> of the time. The median signed end error was <strong>−4.1%</strong>.</p>
+</li>
+<li>
+<p><strong>Accuracy falls with horizon.</strong> Daily median MAPE was <strong>2.66%</strong> at 1 week, <strong>5.12%</strong> at 1 month, and <strong>6.96%</strong> at 3 months. The model beat the naive last-close baseline in only <strong>21.8%</strong> of daily origins overall.</p>
+</li>
+<li>
+<p><strong>The model works best in neutral, high-volatility, and post-selloff conditions.</strong> In neutral-trend regimes at 2–3 month horizons it beat naive on <strong>58–65%</strong> of origins, with horizon direction correct <strong>58–76%</strong> of the time. In bull trends it was close to useless directionally.</p>
+</li>
+<li>
+<p><strong>The biggest quality improvement is shrinkage, not more indicators.</strong> Blending the model heavily with a trailing-drift baseline, and using the raw model only in neutral regimes, cut the out-of-sample 1-month median MAPE from <strong>4.32% to 1.88%</strong> and the 3-month MAPE from <strong>5.04% to 3.42%</strong>. Horizon direction improved from <strong>47.9% to 61.6%</strong> (1m) and <strong>52.8% to 58.3%</strong> (3m).</p>
+</li>
+<li>
+<p><strong>Indicator stacking helps, but mostly for calibrated bands.</strong> A ridge stack using India VIX, S&amp;P 500, USD/INR, crude, Bank Nifty relative strength, RSI, ATR, volatility, and momentum reduced 1-month MAPE to <strong>2.78%</strong> and 3-month to <strong>3.83%</strong>, with near-zero bias. Its 3-month ±2% hit rate was <strong>22.2%</strong> vs <strong>2.8%</strong> raw and <strong>8.3%</strong> for the simple blend. It did not beat the simple blend on median error.</p>
+</li>
+</ol>
+<h3 id="13-recommended-strategy-in-one-paragraph">1.3 Recommended strategy in one paragraph</h3>
+<p>Use <strong>daily bars and a 1-month horizon as the primary cycle</strong>. In a neutral regime (price within ±2% of its 200-DMA), use the <strong>raw Kronos path</strong>. In a bull or bear regime, use <strong>10% Kronos + 90% trailing-drift</strong>. This "Regime-Gated Kronos-Drift 10/90" overlay produced a 1-month median path MAPE of <strong>1.88%</strong>, horizon direction of <strong>61.6%</strong>, and a ±2% hit rate of <strong>38.4%</strong> out of sample (2018–2026), improving on the raw model in <strong>67.1%</strong> of origins. For 3-month bands, the ridge stack is the better choice; for 3-month point direction, the gated blend is preferred. Avoid weekly bars entirely, and do not use the raw model's direction in low-volatility bull trends.</p>
+<hr />
+<h2 id="2-data-and-methodology">2. Data and methodology</h2>
+<h3 id="21-data">2.1 Data</h3>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Detail</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Instrument</td>
+<td>Nifty 50 (<code>^NSEI</code>)</td>
+</tr>
+<tr>
+<td>Source</td>
+<td>Yahoo Finance</td>
+</tr>
+<tr>
+<td>Daily history</td>
+<td>17 Sep 2007 – 11 Dec 2026, 4,719 bars</td>
+</tr>
+<tr>
+<td>Weekly bars</td>
+<td>1,004 weeks (W-FRI)</td>
+</tr>
+<tr>
+<td>Monthly bars</td>
+<td>232 months (month-end)</td>
+</tr>
+<tr>
+<td>External data</td>
+<td>India VIX (<code>^INDIAVIX</code>), S&amp;P 500 (<code>^GSPC</code>), Bank Nifty (<code>^NSEBANK</code>), USD/INR (<code>INR=X</code>), crude (<code>CL=F</code>), US 10Y (<code>^TNX</code>), DXY (<code>DX-Y.NYB</code>)</td>
+</tr>
+</tbody>
+</table>
+<p>All external series were aligned to the Nifty trading calendar and forward-filled. Indicators at a forecast origin use only data available at that close.</p>
+<h3 id="22-walk-forward-protocol">2.2 Walk-forward protocol</h3>
+<ul>
+<li><strong>Context:</strong> 256 bars for daily and weekly models, 120 months for monthly models.</li>
+<li><strong>Origins:</strong> rolling, with a stride chosen per horizon to balance sample size and overlap (daily 30–60 bars, weekly 8–13 bars, monthly 3 months).</li>
+<li><strong>No lookahead:</strong> the future OHLCV is never visible to the model; indicators use only the history up to the origin close.</li>
+<li><strong>Recursive forecasts:</strong> Kronos generates each path autoregressively. The study does not re-fit or peek at actuals inside the horizon.</li>
+<li><strong>Base study sample:</strong> 923 forecasts — 570 daily, 242 weekly, 111 monthly.</li>
+<li><strong>Overlay study sample:</strong> 223 full paths — 149 one-month and 74 three-month daily forecasts.</li>
+</ul>
+<h3 id="23-regime-definitions">2.3 Regime definitions</h3>
+<p>All regime labels used for <strong>scenario analysis</strong> are ex-ante (known at the forecast origin):</p>
+<table>
+<thead>
+<tr>
+<th>Regime</th>
+<th>Rule</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Trend</td>
+<td>Bull if close &gt; SMA200 × 1.02; bear if close &lt; SMA200 × 0.98; else neutral. Weekly uses SMA40, monthly SMA12.</td>
+</tr>
+<tr>
+<td>Volatility</td>
+<td>High if 21-bar realized vol &gt; 1.25 × its trailing 252-bar median; low if &lt; 0.75 × median; else normal.</td>
+</tr>
+<tr>
+<td>Momentum</td>
+<td>Up if 63-bar return z-score &gt; +0.5; down if &lt; −0.5; else flat.</td>
+</tr>
+<tr>
+<td>Window type (ex-post)</td>
+<td>Horizon return z-score &gt; +0.5 = up; &lt; −0.5 = down; else flat. Used only for analysis, never as an input.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="24-metrics">2.4 Metrics</h3>
+<table>
+<thead>
+<tr>
+<th>Metric</th>
+<th>Definition</th>
+<th>Better</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MAPE</td>
+<td>Mean absolute percentage error across the forecast path</td>
+<td>Lower</td>
+</tr>
+<tr>
+<td>Median MAPE</td>
+<td>Median across forecasts (robust to crisis outliers)</td>
+<td>Lower</td>
+</tr>
+<tr>
+<td>RMSE%</td>
+<td>Root mean squared error divided by origin close</td>
+<td>Lower</td>
+</tr>
+<tr>
+<td>End direction</td>
+<td>Whether predicted and actual end returns have the same sign</td>
+<td>Higher</td>
+</tr>
+<tr>
+<td>Path direction</td>
+<td>Whether daily predicted and actual changes have the same sign</td>
+<td>Higher</td>
+</tr>
+<tr>
+<td>±2% hit</td>
+<td>Whether the end forecast is within ±2% of the actual end</td>
+<td>Higher</td>
+</tr>
+<tr>
+<td>Beat naive</td>
+<td>Whether the forecast MAPE is lower than carrying the last close flat</td>
+<td>Higher</td>
+</tr>
+<tr>
+<td>Bias</td>
+<td>Signed end error, (predicted end / actual end − 1)</td>
+<td>Closer to 0</td>
+</tr>
+</tbody>
+</table>
+<h3 id="25-development-evaluation-split-for-overlays">2.5 Development / evaluation split for overlays</h3>
+<p>Overlay parameters were selected on <strong>2008–2017</strong> and reported on <strong>2018–2026</strong>. The ridge stack is trained only on forecasts that precede the forecast being scored (expanding window), with a minimum of 80 prior forecasts.</p>
+<p>This split matters: it prevents choosing the blend weight or trend-tilt strength on the same data used to claim improvement.</p>
+<hr />
+<h2 id="3-base-model-performance">3. Base model performance</h2>
+<h3 id="31-daily-horizons">3.1 Daily horizons</h3>
+<table>
+<thead>
+<tr>
+<th>Horizon</th>
+<th style="text-align: right;">n</th>
+<th style="text-align: right;">Median MAPE</th>
+<th style="text-align: right;">Mean MAPE</th>
+<th style="text-align: right;">90th pct</th>
+<th style="text-align: right;">Naive median</th>
+<th style="text-align: right;">Beat naive</th>
+<th style="text-align: right;">End direction</th>
+<th style="text-align: right;">±2% hit</th>
+<th style="text-align: right;">Bias</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1 week (5d)</td>
+<td style="text-align: right;">149</td>
+<td style="text-align: right;"><strong>2.66%</strong></td>
+<td style="text-align: right;">4.09%</td>
+<td style="text-align: right;">7.12%</td>
+<td style="text-align: right;">1.14%</td>
+<td style="text-align: right;">20.1%</td>
+<td style="text-align: right;">45.6%</td>
+<td style="text-align: right;">24.8%</td>
+<td style="text-align: right;">−1.9%</td>
+</tr>
+<tr>
+<td>2 weeks (10d)</td>
+<td style="text-align: right;">99</td>
+<td style="text-align: right;">3.82%</td>
+<td style="text-align: right;">5.72%</td>
+<td style="text-align: right;">11.92%</td>
+<td style="text-align: right;">1.35%</td>
+<td style="text-align: right;">22.2%</td>
+<td style="text-align: right;">51.5%</td>
+<td style="text-align: right;">23.2%</td>
+<td style="text-align: right;">−2.0%</td>
+</tr>
+<tr>
+<td>1 month (21d)</td>
+<td style="text-align: right;">149</td>
+<td style="text-align: right;">5.12%</td>
+<td style="text-align: right;">7.27%</td>
+<td style="text-align: right;">13.26%</td>
+<td style="text-align: right;">2.15%</td>
+<td style="text-align: right;">22.1%</td>
+<td style="text-align: right;">48.3%</td>
+<td style="text-align: right;">15.4%</td>
+<td style="text-align: right;">−2.3%</td>
+</tr>
+<tr>
+<td>2 months (42d)</td>
+<td style="text-align: right;">99</td>
+<td style="text-align: right;">6.10%</td>
+<td style="text-align: right;">8.88%</td>
+<td style="text-align: right;">16.53%</td>
+<td style="text-align: right;">2.97%</td>
+<td style="text-align: right;">20.2%</td>
+<td style="text-align: right;">47.5%</td>
+<td style="text-align: right;">7.1%</td>
+<td style="text-align: right;">−4.2%</td>
+</tr>
+<tr>
+<td>3 months (63d)</td>
+<td style="text-align: right;">74</td>
+<td style="text-align: right;">6.96%</td>
+<td style="text-align: right;">9.54%</td>
+<td style="text-align: right;">17.09%</td>
+<td style="text-align: right;">3.62%</td>
+<td style="text-align: right;">25.7%</td>
+<td style="text-align: right;">47.3%</td>
+<td style="text-align: right;">5.4%</td>
+<td style="text-align: right;">−5.7%</td>
+</tr>
+</tbody>
+</table>
+<p>Overall daily: <strong>570 forecasts, median MAPE 4.65%, beat naive 21.8%, end direction 47.9%, path direction 49.6%, predicted-up 29.6% vs actual-up 58.6%, mean signed end error −2.9%, median −4.1%.</strong></p>
+<p><img alt="Daily accuracy by horizon" src="base_study/mape_by_horizon.png" /></p>
+<h3 id="32-time-cycles-daily-vs-weekly-vs-monthly">3.2 Time cycles: daily vs weekly vs monthly</h3>
+<p>Monthly bars need 120 months of history, so this table uses the common 2017-09 to 2026 period for all frequencies.</p>
+<table>
+<thead>
+<tr>
+<th>Timeframe</th>
+<th>Horizon</th>
+<th style="text-align: right;">n</th>
+<th style="text-align: right;">Median MAPE</th>
+<th style="text-align: right;">Naive median</th>
+<th style="text-align: right;">Beat naive</th>
+<th style="text-align: right;">End direction</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Daily</td>
+<td>1 week</td>
+<td style="text-align: right;">76</td>
+<td style="text-align: right;"><strong>2.15%</strong></td>
+<td style="text-align: right;">1.02%</td>
+<td style="text-align: right;">22.4%</td>
+<td style="text-align: right;">52.6%</td>
+</tr>
+<tr>
+<td>Daily</td>
+<td>2 weeks</td>
+<td style="text-align: right;">50</td>
+<td style="text-align: right;">3.40%</td>
+<td style="text-align: right;">1.25%</td>
+<td style="text-align: right;">18.0%</td>
+<td style="text-align: right;">48.0%</td>
+</tr>
+<tr>
+<td>Daily</td>
+<td>1 month</td>
+<td style="text-align: right;">76</td>
+<td style="text-align: right;">4.53%</td>
+<td style="text-align: right;">1.84%</td>
+<td style="text-align: right;">19.7%</td>
+<td style="text-align: right;">47.4%</td>
+</tr>
+<tr>
+<td>Daily</td>
+<td>2 months</td>
+<td style="text-align: right;">50</td>
+<td style="text-align: right;">5.39%</td>
+<td style="text-align: right;">2.42%</td>
+<td style="text-align: right;">18.0%</td>
+<td style="text-align: right;">44.0%</td>
+</tr>
+<tr>
+<td>Daily</td>
+<td>3 months</td>
+<td style="text-align: right;">37</td>
+<td style="text-align: right;">5.05%</td>
+<td style="text-align: right;">3.80%</td>
+<td style="text-align: right;">27.0%</td>
+<td style="text-align: right;">51.4%</td>
+</tr>
+<tr>
+<td>Weekly</td>
+<td>1 month</td>
+<td style="text-align: right;">61</td>
+<td style="text-align: right;">6.17%</td>
+<td style="text-align: right;">2.12%</td>
+<td style="text-align: right;">16.4%</td>
+<td style="text-align: right;">39.3%</td>
+</tr>
+<tr>
+<td>Weekly</td>
+<td>3 months</td>
+<td style="text-align: right;">59</td>
+<td style="text-align: right;">9.94%</td>
+<td style="text-align: right;">3.17%</td>
+<td style="text-align: right;">11.9%</td>
+<td style="text-align: right;">42.4%</td>
+</tr>
+<tr>
+<td>Weekly</td>
+<td>6 months</td>
+<td style="text-align: right;">35</td>
+<td style="text-align: right;">13.86%</td>
+<td style="text-align: right;">4.37%</td>
+<td style="text-align: right;">14.3%</td>
+<td style="text-align: right;">31.4%</td>
+</tr>
+<tr>
+<td>Monthly</td>
+<td>1 month</td>
+<td style="text-align: right;">37</td>
+<td style="text-align: right;"><strong>3.60%</strong></td>
+<td style="text-align: right;">2.89%</td>
+<td style="text-align: right;"><strong>40.5%</strong></td>
+<td style="text-align: right;">51.4%</td>
+</tr>
+<tr>
+<td>Monthly</td>
+<td>3 months</td>
+<td style="text-align: right;">36</td>
+<td style="text-align: right;">5.57%</td>
+<td style="text-align: right;">4.34%</td>
+<td style="text-align: right;"><strong>41.7%</strong></td>
+<td style="text-align: right;"><strong>58.3%</strong></td>
+</tr>
+<tr>
+<td>Monthly</td>
+<td>6 months</td>
+<td style="text-align: right;">35</td>
+<td style="text-align: right;">7.30%</td>
+<td style="text-align: right;">6.32%</td>
+<td style="text-align: right;">28.6%</td>
+<td style="text-align: right;">40.0%</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Cycle conclusions</strong></p>
+<ul>
+<li><strong>1 week daily</strong> is the most accurate absolute cycle.</li>
+<li><strong>Monthly bars are the best cycle for a 1-month horizon</strong> (3.60% vs 4.53% daily) and the only cycle with a &gt;40% beat-naive rate.</li>
+<li><strong>Weekly bars are the worst cycle at every horizon.</strong> The model's time features do not encode elapsed time, and weekly timestamps are likely out of distribution. Do not resample Nifty to weekly bars for Kronos.</li>
+<li>For 3 months, daily (5.05%) and monthly (5.57%) are close; for 6 months, monthly (7.30%) is far better than weekly (13.86%).</li>
+</ul>
+<p><img alt="Cycle comparison" src="base_study/cycle_comparison.png" /></p>
+<h3 id="33-trend-regimes-daily">3.3 Trend regimes (daily)</h3>
+<table>
+<thead>
+<tr>
+<th>Horizon</th>
+<th>Regime</th>
+<th style="text-align: right;">n</th>
+<th style="text-align: right;">Median MAPE</th>
+<th style="text-align: right;">Mean MAPE</th>
+<th style="text-align: right;">Beat naive</th>
+<th style="text-align: right;">End direction</th>
+<th style="text-align: right;">Pred. up</th>
+<th style="text-align: right;">Actual up</th>
+<th style="text-align: right;">Bias</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1 week</td>
+<td>Bear</td>
+<td style="text-align: right;">32</td>
+<td style="text-align: right;">2.18%</td>
+<td style="text-align: right;">5.93%</td>
+<td style="text-align: right;">37.5%</td>
+<td style="text-align: right;">46.9%</td>
+<td style="text-align: right;">96.9%</td>
+<td style="text-align: right;">50.0%</td>
+<td style="text-align: right;">+7.1%</td>
+</tr>
+<tr>
+<td>1 week</td>
+<td>Neutral</td>
+<td style="text-align: right;">22</td>
+<td style="text-align: right;"><strong>1.68%</strong></td>
+<td style="text-align: right;">2.06%</td>
+<td style="text-align: right;">31.8%</td>
+<td style="text-align: right;">50.0%</td>
+<td style="text-align: right;">36.4%</td>
+<td style="text-align: right;">50.0%</td>
+<td style="text-align: right;">−0.2%</td>
+</tr>
+<tr>
+<td>1 week</td>
+<td>Bull</td>
+<td style="text-align: right;">95</td>
+<td style="text-align: right;">3.42%</td>
+<td style="text-align: right;">3.94%</td>
+<td style="text-align: right;">11.6%</td>
+<td style="text-align: right;">44.2%</td>
+<td style="text-align: right;">2.1%</td>
+<td style="text-align: right;">55.8%</td>
+<td style="text-align: right;">−5.3%</td>
+</tr>
+<tr>
+<td>2 weeks</td>
+<td>Bear</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">4.31%</td>
+<td style="text-align: right;">9.66%</td>
+<td style="text-align: right;">20.0%</td>
+<td style="text-align: right;">55.0%</td>
+<td style="text-align: right;">100.0%</td>
+<td style="text-align: right;">55.0%</td>
+<td style="text-align: right;">+12.7%</td>
+</tr>
+<tr>
+<td>2 weeks</td>
+<td>Neutral</td>
+<td style="text-align: right;">17</td>
+<td style="text-align: right;"><strong>1.21%</strong></td>
+<td style="text-align: right;">1.90%</td>
+<td style="text-align: right;"><strong>58.8%</strong></td>
+<td style="text-align: right;"><strong>70.6%</strong></td>
+<td style="text-align: right;">41.2%</td>
+<td style="text-align: right;">58.8%</td>
+<td style="text-align: right;">−0.5%</td>
+</tr>
+<tr>
+<td>2 weeks</td>
+<td>Bull</td>
+<td style="text-align: right;">62</td>
+<td style="text-align: right;">4.96%</td>
+<td style="text-align: right;">5.49%</td>
+<td style="text-align: right;">12.9%</td>
+<td style="text-align: right;">45.2%</td>
+<td style="text-align: right;">0.0%</td>
+<td style="text-align: right;">54.8%</td>
+<td style="text-align: right;">−7.1%</td>
+</tr>
+<tr>
+<td>1 month</td>
+<td>Bear</td>
+<td style="text-align: right;">32</td>
+<td style="text-align: right;">5.38%</td>
+<td style="text-align: right;">11.69%</td>
+<td style="text-align: right;">31.3%</td>
+<td style="text-align: right;">62.5%</td>
+<td style="text-align: right;">100.0%</td>
+<td style="text-align: right;">62.5%</td>
+<td style="text-align: right;">+13.2%</td>
+</tr>
+<tr>
+<td>1 month</td>
+<td>Neutral</td>
+<td style="text-align: right;">22</td>
+<td style="text-align: right;"><strong>2.18%</strong></td>
+<td style="text-align: right;">3.23%</td>
+<td style="text-align: right;">40.9%</td>
+<td style="text-align: right;">54.5%</td>
+<td style="text-align: right;">77.3%</td>
+<td style="text-align: right;">50.0%</td>
+<td style="text-align: right;">+1.2%</td>
+</tr>
+<tr>
+<td>1 month</td>
+<td>Bull</td>
+<td style="text-align: right;">95</td>
+<td style="text-align: right;">6.02%</td>
+<td style="text-align: right;">6.71%</td>
+<td style="text-align: right;">14.7%</td>
+<td style="text-align: right;">42.1%</td>
+<td style="text-align: right;">4.2%</td>
+<td style="text-align: right;">60.0%</td>
+<td style="text-align: right;">−8.3%</td>
+</tr>
+<tr>
+<td>2 months</td>
+<td>Bear</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">6.19%</td>
+<td style="text-align: right;">14.18%</td>
+<td style="text-align: right;">20.0%</td>
+<td style="text-align: right;">55.0%</td>
+<td style="text-align: right;">100.0%</td>
+<td style="text-align: right;">55.0%</td>
+<td style="text-align: right;">+13.1%</td>
+</tr>
+<tr>
+<td>2 months</td>
+<td>Neutral</td>
+<td style="text-align: right;">17</td>
+<td style="text-align: right;"><strong>2.43%</strong></td>
+<td style="text-align: right;">3.79%</td>
+<td style="text-align: right;"><strong>64.7%</strong></td>
+<td style="text-align: right;"><strong>76.5%</strong></td>
+<td style="text-align: right;">47.1%</td>
+<td style="text-align: right;">70.6%</td>
+<td style="text-align: right;">−2.5%</td>
+</tr>
+<tr>
+<td>2 months</td>
+<td>Bull</td>
+<td style="text-align: right;">62</td>
+<td style="text-align: right;">7.70%</td>
+<td style="text-align: right;">8.56%</td>
+<td style="text-align: right;">8.1%</td>
+<td style="text-align: right;">37.1%</td>
+<td style="text-align: right;">0.0%</td>
+<td style="text-align: right;">62.9%</td>
+<td style="text-align: right;">−10.2%</td>
+</tr>
+<tr>
+<td>3 months</td>
+<td>Bear</td>
+<td style="text-align: right;">15</td>
+<td style="text-align: right;">6.54%</td>
+<td style="text-align: right;">13.90%</td>
+<td style="text-align: right;">40.0%</td>
+<td style="text-align: right;"><strong>73.3%</strong></td>
+<td style="text-align: right;">100.0%</td>
+<td style="text-align: right;">73.3%</td>
+<td style="text-align: right;">+7.2%</td>
+</tr>
+<tr>
+<td>3 months</td>
+<td>Neutral</td>
+<td style="text-align: right;">12</td>
+<td style="text-align: right;"><strong>2.88%</strong></td>
+<td style="text-align: right;">3.56%</td>
+<td style="text-align: right;"><strong>58.3%</strong></td>
+<td style="text-align: right;">58.3%</td>
+<td style="text-align: right;">41.7%</td>
+<td style="text-align: right;">66.7%</td>
+<td style="text-align: right;">−2.4%</td>
+</tr>
+<tr>
+<td>3 months</td>
+<td>Bull</td>
+<td style="text-align: right;">47</td>
+<td style="text-align: right;">8.78%</td>
+<td style="text-align: right;">9.68%</td>
+<td style="text-align: right;">12.8%</td>
+<td style="text-align: right;">36.2%</td>
+<td style="text-align: right;">0.0%</td>
+<td style="text-align: right;">63.8%</td>
+<td style="text-align: right;">−10.7%</td>
+</tr>
+</tbody>
+</table>
+<p><img alt="Trend-regime heatmap" src="base_study/heatmap_trend.png" />
+<img alt="Direction heatmap" src="base_study/heatmap_direction.png" /></p>
+<p><strong>Neutral trend at origin is the clear sweet spot.</strong> At 2–3 months the model's median error is lower than naive, it beats naive in 58–65% of origins, and horizon direction is right 58–76% of the time. Bull regimes are the failure mode: the model predicts down almost every time and is right only 36–44% of the time.</p>
+<h3 id="34-volatility-regimes-daily">3.4 Volatility regimes (daily)</h3>
+<table>
+<thead>
+<tr>
+<th>Horizon</th>
+<th style="text-align: right;">Low vol</th>
+<th style="text-align: right;">Normal vol</th>
+<th style="text-align: right;">High vol</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1 week</td>
+<td style="text-align: right;">2.40%</td>
+<td style="text-align: right;">2.63%</td>
+<td style="text-align: right;">2.77%</td>
+</tr>
+<tr>
+<td>2 weeks</td>
+<td style="text-align: right;">3.92%</td>
+<td style="text-align: right;">4.07%</td>
+<td style="text-align: right;">3.37%</td>
+</tr>
+<tr>
+<td>1 month</td>
+<td style="text-align: right;">6.26%</td>
+<td style="text-align: right;">4.91%</td>
+<td style="text-align: right;">5.22%</td>
+</tr>
+<tr>
+<td>2 months</td>
+<td style="text-align: right;">6.63%</td>
+<td style="text-align: right;">7.09%</td>
+<td style="text-align: right;"><strong>4.20%</strong></td>
+</tr>
+<tr>
+<td>3 months</td>
+<td style="text-align: right;">9.78%</td>
+<td style="text-align: right;">6.90%</td>
+<td style="text-align: right;"><strong>4.66%</strong></td>
+</tr>
+</tbody>
+</table>
+<p><img alt="Volatility-regime heatmap" src="base_study/heatmap_vol.png" /></p>
+<p>High-volatility origins are <strong>better</strong> for 1–3 month forecasts (3m: 4.66% median, 83.3% direction, 50% beat rate). Low-volatility origins are the worst at 3 months (9.78%, 0% beat rate): the model fades a low-vol grind higher and gets run over.</p>
+<h3 id="35-momentum-regimes-daily">3.5 Momentum regimes (daily)</h3>
+<ul>
+<li><strong>Down momentum at origin</strong> is favorable at 1 month and 3 months: direction <strong>68.6%</strong> and <strong>70.6%</strong>, median MAPE 3.11% and 4.49%, beat rates 28.6% and 52.9%.</li>
+<li><strong>Up momentum at origin</strong> is the worst: at 1–3 months predicted-up frequency is 0–8%, direction 34–41%, beat rate 10–15%, median MAPE 6.4–9.3%.</li>
+<li><strong>Flat momentum</strong> is intermediate and occasionally good (2-week median 2.08%, 3-month direction 52.6%).</li>
+</ul>
+<h3 id="36-best-and-worst-cells-trend-volatility-n-15">3.6 Best and worst cells (trend × volatility, n ≥ 15)</h3>
+<blockquote>
+<p>These cells are ranked by <strong>median error</strong>, not by skill vs naive. A low-error cell can still lose to the naive baseline; check the "Beat naive" column.</p>
+</blockquote>
+<p><strong>Lowest median error</strong></p>
+<table>
+<thead>
+<tr>
+<th>Cell</th>
+<th style="text-align: right;">n</th>
+<th style="text-align: right;">Median MAPE</th>
+<th style="text-align: right;">Naive</th>
+<th style="text-align: right;">Beat naive</th>
+<th style="text-align: right;">Direction</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Daily 1w, neutral, normal vol</td>
+<td style="text-align: right;">16</td>
+<td style="text-align: right;"><strong>1.80%</strong></td>
+<td style="text-align: right;">1.78%</td>
+<td style="text-align: right;">25.0%</td>
+<td style="text-align: right;">50.0%</td>
+</tr>
+<tr>
+<td>Daily 1w, bear, high vol</td>
+<td style="text-align: right;">17</td>
+<td style="text-align: right;">2.59%</td>
+<td style="text-align: right;">2.28%</td>
+<td style="text-align: right;">35.3%</td>
+<td style="text-align: right;">47.1%</td>
+</tr>
+<tr>
+<td>Monthly 1m, bull, normal vol</td>
+<td style="text-align: right;">19</td>
+<td style="text-align: right;">3.19%</td>
+<td style="text-align: right;">2.14%</td>
+<td style="text-align: right;">52.6%</td>
+<td style="text-align: right;">57.9%</td>
+</tr>
+<tr>
+<td>Daily 1w, bull, low vol</td>
+<td style="text-align: right;">29</td>
+<td style="text-align: right;">3.29%</td>
+<td style="text-align: right;">0.72%</td>
+<td style="text-align: right;">6.9%</td>
+<td style="text-align: right;">31.0%</td>
+</tr>
+<tr>
+<td>Daily 1m, neutral, normal vol</td>
+<td style="text-align: right;">16</td>
+<td style="text-align: right;">3.36%</td>
+<td style="text-align: right;">3.34%</td>
+<td style="text-align: right;">43.8%</td>
+<td style="text-align: right;">50.0%</td>
+</tr>
+<tr>
+<td>Monthly 3m, bull, normal vol</td>
+<td style="text-align: right;">19</td>
+<td style="text-align: right;">3.85%</td>
+<td style="text-align: right;">3.69%</td>
+<td style="text-align: right;">52.6%</td>
+<td style="text-align: right;">63.2%</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Highest median error</strong></p>
+<table>
+<thead>
+<tr>
+<th>Cell</th>
+<th style="text-align: right;">n</th>
+<th style="text-align: right;">Median MAPE</th>
+<th style="text-align: right;">Naive</th>
+<th style="text-align: right;">Beat naive</th>
+<th style="text-align: right;">Direction</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Weekly 1m, bull, normal vol</td>
+<td style="text-align: right;">48</td>
+<td style="text-align: right;">6.87%</td>
+<td style="text-align: right;">1.97%</td>
+<td style="text-align: right;">14.6%</td>
+<td style="text-align: right;">41.7%</td>
+</tr>
+<tr>
+<td>Daily 2m, bull, normal vol</td>
+<td style="text-align: right;">41</td>
+<td style="text-align: right;">8.39%</td>
+<td style="text-align: right;">2.43%</td>
+<td style="text-align: right;">4.9%</td>
+<td style="text-align: right;">34.1%</td>
+</tr>
+<tr>
+<td>Daily 3m, bull, normal vol</td>
+<td style="text-align: right;">27</td>
+<td style="text-align: right;">8.78%</td>
+<td style="text-align: right;">3.57%</td>
+<td style="text-align: right;">11.1%</td>
+<td style="text-align: right;">22.2%</td>
+</tr>
+<tr>
+<td>Weekly 3m, bull, normal vol</td>
+<td style="text-align: right;">48</td>
+<td style="text-align: right;">12.22%</td>
+<td style="text-align: right;">3.17%</td>
+<td style="text-align: right;">14.6%</td>
+<td style="text-align: right;">39.6%</td>
+</tr>
+<tr>
+<td>Weekly 6m, bull, normal vol</td>
+<td style="text-align: right;">26</td>
+<td style="text-align: right;">15.45%</td>
+<td style="text-align: right;">3.95%</td>
+<td style="text-align: right;">11.5%</td>
+<td style="text-align: right;">34.6%</td>
+</tr>
+</tbody>
+</table>
+<p>The pattern is consistent: <strong>bull trend + normal volatility + longer horizon</strong> is the failure mode, and weekly bars amplify it.</p>
+<h3 id="37-historical-timing">3.7 Historical timing</h3>
+<p>Median MAPE by forecast-origin year (daily bars):</p>
+<ul>
+<li><strong>1 month:</strong> best in <strong>2025 (2.75%), 2018 (2.93%), 2026 (3.13%), 2012 (3.54%)</strong>; worst in <strong>2008 (47.9%), 2009 (11.0%), 2021 (10.8%), 2014 (10.0%)</strong>.</li>
+<li><strong>3 months:</strong> best in <strong>2022 (4.12%), 2025 (4.40%), 2013 (4.72%), 2026 (4.75%)</strong>; worst in <strong>2008 (57.9%), 2009 (16.5%), 2014 (15.3%), 2020 (14.6%)</strong>.</li>
+</ul>
+<p><img alt="Yearly accuracy" src="base_study/yearly_mape.png" /></p>
+<p>The best years were range-bound or mean-reverting (2012, 2018, 2022, 2025–26). The worst were crashes and strong trend years (2008–09, 2014, 2020–21). 2008 dominates the error distribution: during the Lehman crash the model predicted a rally from 4,110 toward 4,880 while Nifty fell to 2,697.</p>
+<h3 id="38-is-it-better-than-a-random-walk">3.8 Is it better than a random walk?</h3>
+<p>Mostly no.</p>
+<p><img alt="Model vs naive" src="base_study/model_vs_naive.png" />
+<img alt="Beat-naive rates" src="base_study/beat_naive.png" /></p>
+<ul>
+<li>Overall daily: beats naive in <strong>21.8%</strong> of origins.</li>
+<li>Best daily horizon by beat rate: 3 months (25.7%).</li>
+<li>Best daily cells: <strong>2-month neutral (64.7%)</strong> and <strong>3-month neutral (58.3%)</strong>.</li>
+<li>Monthly 1-month: 40.5% beat rate; monthly 3-month: 41.7%.</li>
+<li>Every other cycle/scenario is below 50%.</li>
+<li>Mean daily signed error is −2.9%, median −4.1%: the model forecasts too low.</li>
+</ul>
+<hr />
+<h2 id="4-diagnosis-why-the-raw-model-fails">4. Diagnosis: why the raw model fails</h2>
+<p>The problem is not random noise; it is a <strong>systematic contrarian prior</strong>.</p>
+<p><img alt="Directional bias" src="base_study/directional_bias.png" /></p>
+<table>
+<thead>
+<tr>
+<th>Condition at origin</th>
+<th style="text-align: right;">Model predicts up</th>
+<th style="text-align: right;">Actual up</th>
+<th>Interpretation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Bear regime</td>
+<td style="text-align: right;">96.9–100%</td>
+<td style="text-align: right;">50–73%</td>
+<td>Model expects a rebound</td>
+</tr>
+<tr>
+<td>Neutral regime</td>
+<td style="text-align: right;">36.4–77.3%</td>
+<td style="text-align: right;">50–70%</td>
+<td>Mixed, closest to reality</td>
+</tr>
+<tr>
+<td>Bull regime</td>
+<td style="text-align: right;">0–4.2%</td>
+<td style="text-align: right;">54.8–63.8%</td>
+<td>Model fades the trend almost every time</td>
+</tr>
+</tbody>
+</table>
+<p>This explains the whole error pattern:</p>
+<ul>
+<li>In <strong>neutral/range-bound</strong> markets, mean reversion is the right behavior, so the model works.</li>
+<li>In <strong>high-volatility</strong> markets, overshoots and rebounds are common, so the model often works.</li>
+<li>In <strong>sustained bull trends</strong>, the model is systematically short the trend, so it fails.</li>
+<li>In <strong>bear markets</strong>, it predicts rebounds; it gets direction right on bounces but produces huge level errors in crashes.</li>
+<li>Longer horizons compound the bias; weekly bars make it worse.</li>
+</ul>
+<p>The model also has no explicit elapsed-time feature (only minute, hour, weekday, day, month), so it cannot distinguish a daily sequence from a weekly one by spacing. Its published examples are daily and 5-minute K-lines. Weekly Nifty bars are a domain shift.</p>
+<hr />
+<h2 id="5-improvements-tested-and-their-impact">5. Improvements tested and their impact</h2>
+<h3 id="51-overlay-study-setup">5.1 Overlay study setup</h3>
+<ul>
+<li><strong>Paths:</strong> 223 full paths regenerated for 1-month (149) and 3-month (74) daily forecasts.</li>
+<li><strong>Development:</strong> origins before 2018 used to select parameters.</li>
+<li><strong>Evaluation:</strong> origins from 2018 onward, untouched during selection.</li>
+<li><strong>Path correction:</strong> adjustments are applied in log-return space with a linear ramp, so the end forecast receives the full correction while preserving the shape of the model path.</li>
+<li><strong>No lookahead:</strong> bias corrections use only prior forecasts; the ridge stack trains only on prior forecasts.</li>
+</ul>
+<h3 id="52-results-by-overlay-family-out-of-sample-20182026">5.2 Results by overlay family (out-of-sample 2018–2026)</h3>
+<table>
+<thead>
+<tr>
+<th>Overlay</th>
+<th style="text-align: right;">1m Median MAPE</th>
+<th style="text-align: right;">1m Direction</th>
+<th style="text-align: right;">1m ±2% hit</th>
+<th style="text-align: right;">3m Median MAPE</th>
+<th style="text-align: right;">3m Direction</th>
+<th style="text-align: right;">3m ±2% hit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Raw Kronos</td>
+<td style="text-align: right;">4.32%</td>
+<td style="text-align: right;">47.9%</td>
+<td style="text-align: right;">17.8%</td>
+<td style="text-align: right;">5.04%</td>
+<td style="text-align: right;">52.8%</td>
+<td style="text-align: right;">2.8%</td>
+</tr>
+<tr>
+<td>Rolling bias correction</td>
+<td style="text-align: right;">2.98%</td>
+<td style="text-align: right;">47.9%</td>
+<td style="text-align: right;">13.7%</td>
+<td style="text-align: right;">5.74%</td>
+<td style="text-align: right;">58.3%</td>
+<td style="text-align: right;">8.3%</td>
+</tr>
+<tr>
+<td>Trend tilt (alpha 1.5)</td>
+<td style="text-align: right;">3.01%</td>
+<td style="text-align: right;">45.2%</td>
+<td style="text-align: right;">19.2%</td>
+<td style="text-align: right;">5.03%</td>
+<td style="text-align: right;">44.4%</td>
+<td style="text-align: right;">8.3%</td>
+</tr>
+<tr>
+<td>Indicator ridge stack</td>
+<td style="text-align: right;">2.78%</td>
+<td style="text-align: right;">49.3%</td>
+<td style="text-align: right;">34.3%</td>
+<td style="text-align: right;">3.83%</td>
+<td style="text-align: right;">55.6%</td>
+<td style="text-align: right;"><strong>22.2%</strong></td>
+</tr>
+<tr>
+<td>25% Kronos / 75% drift</td>
+<td style="text-align: right;">2.04%</td>
+<td style="text-align: right;">48.0%</td>
+<td style="text-align: right;">37.0%</td>
+<td style="text-align: right;">3.80%</td>
+<td style="text-align: right;">52.8%</td>
+<td style="text-align: right;">13.9%</td>
+</tr>
+<tr>
+<td><strong>Gated 10% Kronos / 90% drift</strong></td>
+<td style="text-align: right;"><strong>1.88%</strong></td>
+<td style="text-align: right;"><strong>61.6%</strong></td>
+<td style="text-align: right;"><strong>38.4%</strong></td>
+<td style="text-align: right;"><strong>3.42%</strong></td>
+<td style="text-align: right;"><strong>58.3%</strong></td>
+<td style="text-align: right;">8.3%</td>
+</tr>
+<tr>
+<td>Pure drift</td>
+<td style="text-align: right;">1.95%</td>
+<td style="text-align: right;">53.4%</td>
+<td style="text-align: right;">37.0%</td>
+<td style="text-align: right;">3.92%</td>
+<td style="text-align: right;">50.0%</td>
+<td style="text-align: right;">5.6%</td>
+</tr>
+<tr>
+<td>Pure flat (last close)</td>
+<td style="text-align: right;">1.86%</td>
+<td style="text-align: right;">n/a</td>
+<td style="text-align: right;">37.0%</td>
+<td style="text-align: right;">3.90%</td>
+<td style="text-align: right;">n/a</td>
+<td style="text-align: right;">13.9%</td>
+</tr>
+</tbody>
+</table>
+<p>Notes:
+- The flat baseline has no directional call; its direction is shown as n/a.
+- The trend tilt and bias correction were selected on development data but still underperform the blend.
+- The gated blend is the best combination of <strong>low error and useful direction</strong>.</p>
+<h3 id="53-the-chosen-overlay-gated-1090">5.3 The chosen overlay: gated 10/90</h3>
+<p><strong>Rules</strong></p>
+<ol>
+<li>Compute the 200-DMA and the distance <code>trend_dist = close / SMA200 − 1</code>.</li>
+<li>If <code>|trend_dist| ≤ 2%</code>, use the <strong>raw Kronos path</strong> (neutral gate).</li>
+<li>Otherwise, compute <code>μ = mean daily log return over the trailing 252 sessions</code> and <code>drift_path(t) = last_close × exp(μ × t)</code>.</li>
+<li>Final path = <code>0.10 × kronos_path + 0.90 × drift_path</code>.</li>
+</ol>
+<p><strong>Impact vs raw model (2018–2026)</strong></p>
+<table>
+<thead>
+<tr>
+<th>Metric</th>
+<th style="text-align: right;">1 month raw</th>
+<th style="text-align: right;">1 month gated</th>
+<th style="text-align: right;">Impact</th>
+<th style="text-align: right;">3 months raw</th>
+<th style="text-align: right;">3 months gated</th>
+<th style="text-align: right;">Impact</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Median MAPE</td>
+<td style="text-align: right;">4.32%</td>
+<td style="text-align: right;"><strong>1.88%</strong></td>
+<td style="text-align: right;"><strong>−56%</strong></td>
+<td style="text-align: right;">5.04%</td>
+<td style="text-align: right;"><strong>3.42%</strong></td>
+<td style="text-align: right;"><strong>−32%</strong></td>
+</tr>
+<tr>
+<td>Mean MAPE</td>
+<td style="text-align: right;">5.44%</td>
+<td style="text-align: right;"><strong>2.57%</strong></td>
+<td style="text-align: right;">−53%</td>
+<td style="text-align: right;">7.43%</td>
+<td style="text-align: right;"><strong>4.39%</strong></td>
+<td style="text-align: right;">−41%</td>
+</tr>
+<tr>
+<td>End direction</td>
+<td style="text-align: right;">47.9%</td>
+<td style="text-align: right;"><strong>61.6%</strong></td>
+<td style="text-align: right;">+13.7 pp</td>
+<td style="text-align: right;">52.8%</td>
+<td style="text-align: right;"><strong>58.3%</strong></td>
+<td style="text-align: right;">+5.6 pp</td>
+</tr>
+<tr>
+<td>±2% hit</td>
+<td style="text-align: right;">17.8%</td>
+<td style="text-align: right;"><strong>38.4%</strong></td>
+<td style="text-align: right;">+20.6 pp</td>
+<td style="text-align: right;">2.8%</td>
+<td style="text-align: right;">8.3%</td>
+<td style="text-align: right;">+5.6 pp</td>
+</tr>
+<tr>
+<td>Beat naive</td>
+<td style="text-align: right;">20.6%</td>
+<td style="text-align: right;"><strong>48.0%</strong></td>
+<td style="text-align: right;">+27.4 pp</td>
+<td style="text-align: right;">27.8%</td>
+<td style="text-align: right;"><strong>52.8%</strong></td>
+<td style="text-align: right;">+25.0 pp</td>
+</tr>
+<tr>
+<td>Bias</td>
+<td style="text-align: right;">−3.56%</td>
+<td style="text-align: right;"><strong>+0.23%</strong></td>
+<td style="text-align: right;">near zero</td>
+<td style="text-align: right;">−6.40%</td>
+<td style="text-align: right;"><strong>+0.14%</strong></td>
+<td style="text-align: right;">near zero</td>
+</tr>
+<tr>
+<td>Wins vs raw</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;"><strong>67.1%</strong></td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;"><strong>63.9%</strong></td>
+<td style="text-align: right;">—</td>
+</tr>
+</tbody>
+</table>
+<p><strong>By regime (1 month)</strong></p>
+<table>
+<thead>
+<tr>
+<th>Regime</th>
+<th style="text-align: right;">Raw MAPE</th>
+<th style="text-align: right;">Gated MAPE</th>
+<th style="text-align: right;">Raw direction</th>
+<th style="text-align: right;">Gated direction</th>
+<th style="text-align: right;">Raw ±2%</th>
+<th style="text-align: right;">Gated ±2%</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Bull</td>
+<td style="text-align: right;">4.87%</td>
+<td style="text-align: right;"><strong>1.58%</strong></td>
+<td style="text-align: right;">39.6%</td>
+<td style="text-align: right;"><strong>60.4%</strong></td>
+<td style="text-align: right;">8.3%</td>
+<td style="text-align: right;"><strong>39.6%</strong></td>
+</tr>
+<tr>
+<td>Bear</td>
+<td style="text-align: right;">3.20%</td>
+<td style="text-align: right;"><strong>2.55%</strong></td>
+<td style="text-align: right;">80.0%</td>
+<td style="text-align: right;">80.0%</td>
+<td style="text-align: right;">26.7%</td>
+<td style="text-align: right;">26.7%</td>
+</tr>
+<tr>
+<td>Neutral</td>
+<td style="text-align: right;">1.72%</td>
+<td style="text-align: right;">1.72%</td>
+<td style="text-align: right;">40.0%</td>
+<td style="text-align: right;">40.0%</td>
+<td style="text-align: right;">50.0%</td>
+<td style="text-align: right;">50.0%</td>
+</tr>
+</tbody>
+</table>
+<p><strong>By regime (3 months)</strong></p>
+<table>
+<thead>
+<tr>
+<th>Regime</th>
+<th style="text-align: right;">Raw MAPE</th>
+<th style="text-align: right;">Gated MAPE</th>
+<th style="text-align: right;">Raw direction</th>
+<th style="text-align: right;">Gated direction</th>
+<th style="text-align: right;">Raw ±2%</th>
+<th style="text-align: right;">Gated ±2%</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Bull</td>
+<td style="text-align: right;">7.35%</td>
+<td style="text-align: right;"><strong>3.29%</strong></td>
+<td style="text-align: right;">41.7%</td>
+<td style="text-align: right;"><strong>54.2%</strong></td>
+<td style="text-align: right;">0.0%</td>
+<td style="text-align: right;"><strong>12.5%</strong></td>
+</tr>
+<tr>
+<td>Bear</td>
+<td style="text-align: right;">4.25%</td>
+<td style="text-align: right;">5.02%</td>
+<td style="text-align: right;">100%</td>
+<td style="text-align: right;">80%</td>
+<td style="text-align: right;">20.0%</td>
+<td style="text-align: right;">0.0%</td>
+</tr>
+<tr>
+<td>Neutral</td>
+<td style="text-align: right;">2.65%</td>
+<td style="text-align: right;">2.65%</td>
+<td style="text-align: right;">57.1%</td>
+<td style="text-align: right;">57.1%</td>
+<td style="text-align: right;">0.0%</td>
+<td style="text-align: right;">0.0%</td>
+</tr>
+</tbody>
+</table>
+<p>The 3-month bear cell has only 5 forecasts; treat it as noise. The key result is robust across the much larger bull and neutral samples: <strong>the overlay removes the trend-fade bias in bull markets without damaging the neutral sweet spot</strong>.</p>
+<h3 id="54-development-vs-evaluation-consistency">5.4 Development vs evaluation consistency</h3>
+<table>
+<thead>
+<tr>
+<th>Period</th>
+<th>Horizon</th>
+<th style="text-align: right;">Raw median MAPE</th>
+<th style="text-align: right;">Gated median MAPE</th>
+<th style="text-align: right;">Raw direction</th>
+<th style="text-align: right;">Gated direction</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2008–2017</td>
+<td>1m</td>
+<td style="text-align: right;">6.39%</td>
+<td style="text-align: right;">2.72%</td>
+<td style="text-align: right;">48.7%</td>
+<td style="text-align: right;">48.7%</td>
+</tr>
+<tr>
+<td>2018–2026</td>
+<td>1m</td>
+<td style="text-align: right;">4.32%</td>
+<td style="text-align: right;">1.88%</td>
+<td style="text-align: right;">47.9%</td>
+<td style="text-align: right;">61.6%</td>
+</tr>
+<tr>
+<td>2008–2017</td>
+<td>3m</td>
+<td style="text-align: right;">8.69%</td>
+<td style="text-align: right;">3.71%</td>
+<td style="text-align: right;">42.1%</td>
+<td style="text-align: right;">63.2%</td>
+</tr>
+<tr>
+<td>2018–2026</td>
+<td>3m</td>
+<td style="text-align: right;">5.04%</td>
+<td style="text-align: right;">3.42%</td>
+<td style="text-align: right;">52.8%</td>
+<td style="text-align: right;">58.3%</td>
+</tr>
+</tbody>
+</table>
+<p>The error reduction holds in both periods. The direction improvement is stronger in the evaluation period for 1 month and in development for 3 months, so treat the direction gain as encouraging but not fully stable.</p>
+<h3 id="55-indicator-stacking-features-and-coefficients">5.5 Indicator stacking: features and coefficients</h3>
+<p>The ridge stack used:</p>
+<ul>
+<li>model predicted return,</li>
+<li>200-DMA distance,</li>
+<li>50/200-DMA ratio,</li>
+<li>21-day and 63-day momentum z-scores,</li>
+<li>volatility ratio (21-day vs 252-day median),</li>
+<li>RSI(14), ATR%,</li>
+<li>India VIX percentile and 5-day change,</li>
+<li>S&amp;P 500 21-day return,</li>
+<li>USD/INR 21-day return,</li>
+<li>crude 21-day return,</li>
+<li>Bank Nifty relative strength (21-day),</li>
+<li>horizon.</li>
+</ul>
+<p><strong>Standardized ridge coefficients (in-sample interpretation only, 2018–2026):</strong></p>
+<table>
+<thead>
+<tr>
+<th>Feature</th>
+<th style="text-align: right;">Coefficient</th>
+<th>Interpretation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Model predicted return</td>
+<td style="text-align: right;">+0.0148</td>
+<td>small positive weight; the model is heavily shrunk</td>
+</tr>
+<tr>
+<td>VIX 5-day change</td>
+<td style="text-align: right;">+0.0134</td>
+<td>rising VIX → higher forward return (bounce)</td>
+</tr>
+<tr>
+<td>Horizon</td>
+<td style="text-align: right;">+0.0132</td>
+<td>longer horizon → higher drift</td>
+</tr>
+<tr>
+<td>200-DMA distance</td>
+<td style="text-align: right;">+0.0122</td>
+<td>trend-following tilt; corrects the model's fade</td>
+</tr>
+<tr>
+<td>RSI</td>
+<td style="text-align: right;">+0.0114</td>
+<td>momentum/trend tilt</td>
+</tr>
+<tr>
+<td>Volatility ratio</td>
+<td style="text-align: right;">+0.0098</td>
+<td>high vol → higher expected return</td>
+</tr>
+<tr>
+<td>USD/INR 21-day return</td>
+<td style="text-align: right;">−0.0094</td>
+<td>INR depreciation → lower Nifty return</td>
+</tr>
+<tr>
+<td>21-day momentum z</td>
+<td style="text-align: right;">−0.0070</td>
+<td>short-term mean reversion</td>
+</tr>
+<tr>
+<td>VIX percentile</td>
+<td style="text-align: right;">−0.0063</td>
+<td>high VIX level → slightly lower return</td>
+</tr>
+<tr>
+<td>Crude 21-day return</td>
+<td style="text-align: right;">+0.0047</td>
+<td>mild positive</td>
+</tr>
+<tr>
+<td>Bank Nifty relative strength</td>
+<td style="text-align: right;">−0.0046</td>
+<td>mild contrarian</td>
+</tr>
+<tr>
+<td>S&amp;P 500 21-day return</td>
+<td style="text-align: right;">+0.0029</td>
+<td>weak</td>
+</tr>
+<tr>
+<td>ATR%</td>
+<td style="text-align: right;">+0.0019</td>
+<td>weak</td>
+</tr>
+<tr>
+<td>50/200-DMA ratio</td>
+<td style="text-align: right;">+0.0017</td>
+<td>weak</td>
+</tr>
+<tr>
+<td>63-day momentum z</td>
+<td style="text-align: right;">−0.0004</td>
+<td>negligible</td>
+</tr>
+</tbody>
+</table>
+<p>The coefficients are small. The stack is mostly an intercept/drift model with indicator tilts, not a new alpha source. Use the signs as hypotheses; they are not causal.</p>
+<h3 id="56-what-did-not-work">5.6 What did not work</h3>
+<ul>
+<li><strong>A fixed bias correction alone</strong> removes the average bias but does not fix the path. It improved 3-month direction to 58.3% but left 1-month MAPE at 2.98% and worsened 3-month MAPE to 5.74%.</li>
+<li><strong>Trend tilt alone</strong> (50/200-DMA + momentum + slope) improves the bias but still leaves large errors: 3.01% at 1 month, 5.03% at 3 months. It is a useful secondary correction, not a stand-alone fix.</li>
+<li><strong>Adding more indicators to the raw path</strong> does not beat heavy shrinkage toward drift. The model's own path is the weak link.</li>
+</ul>
+<hr />
+<h2 id="6-recommended-strategy">6. Recommended strategy</h2>
+<h3 id="61-name-and-scope">6.1 Name and scope</h3>
+<p><strong>Strategy name:</strong> Regime-Gated Kronos-Drift 10/90<br />
+<strong>Instrument:</strong> Nifty 50 spot or liquid index proxy<br />
+<strong>Bar frequency:</strong> Daily only<br />
+<strong>Primary horizon:</strong> 1 month (21 trading days)<br />
+<strong>Secondary horizon:</strong> 3 months (63 trading days), for planning/bands only<br />
+<strong>Direction:</strong> Long/short signal, research stage<br />
+<strong>Data required:</strong> Daily OHLCV, 200-DMA, 21-day realized volatility, trailing 252-day drift, optionally India VIX, USD/INR, S&amp;P 500, Bank Nifty relative strength</p>
+<h3 id="62-signal-construction">6.2 Signal construction</h3>
+<p>At each close:</p>
+<ol>
+<li><strong>Regime gate</strong>
+   <code>sma200 = 200-day simple moving average of close
+   trend_dist = close / sma200 - 1
+   neutral = abs(trend_dist) &lt;= 0.02</code></li>
+<li><strong>Drift baseline</strong>
+   <code>mu = mean of daily log returns over the last 252 sessions
+   drift_path[t] = close * exp(mu * t), t = 1..h</code></li>
+<li><strong>Kronos path</strong>
+   <code>kronos_path = KronosPredictor.predict(...)   # h = 21 or 63</code></li>
+<li><strong>Gated overlay</strong>
+   <code>if neutral:
+       final_path = kronos_path
+   else:
+       final_path = 0.10 * kronos_path + 0.90 * drift_path</code></li>
+<li><strong>Signal</strong>
+   <code>expected_return = final_path[-1] / close - 1
+   direction = sign(expected_return)</code></li>
+<li><strong>Optional confidence band (3-month)</strong>
+   Use the ridge stack's predicted end return and the historical residual quantiles. The stack's ±2% hit rate was 22.2% at 3 months, materially better than the simple blend (8.3%) and raw model (2.8%).</li>
+</ol>
+<h3 id="63-decision-table">6.3 Decision table</h3>
+<table>
+<thead>
+<tr>
+<th>Regime at origin</th>
+<th>1-month action</th>
+<th>3-month action</th>
+<th>Reason</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Neutral</strong> (<code>|trend_dist| ≤ 2%</code>)</td>
+<td>Use raw Kronos path; low error; direction only modest (40%)</td>
+<td>Use raw Kronos path</td>
+<td>Model's mean reversion works; 1.72%/2.65% median MAPE</td>
+</tr>
+<tr>
+<td><strong>Bull</strong></td>
+<td>Use gated 10/90; 1.58% MAPE, 60.4% direction, 39.6% ±2%</td>
+<td>Use gated 10/90; 3.29% MAPE, 54.2% direction</td>
+<td>Removes trend-fade bias</td>
+</tr>
+<tr>
+<td><strong>Bear</strong></td>
+<td>Use gated 10/90; 2.55% MAPE, 80% direction</td>
+<td>Use gated with caution (5 observations; 5.02% MAPE)</td>
+<td>Model catches rebounds but crashes produce tails</td>
+</tr>
+<tr>
+<td><strong>High volatility</strong></td>
+<td>Favor gated/raw mean-reversion setups; direction historically strong (61–83%)</td>
+<td>Favor high-vol setups; base study 3m direction 83.3%</td>
+<td>Mean reversion works in overshoots</td>
+</tr>
+<tr>
+<td><strong>Low-vol bull</strong></td>
+<td>Do <strong>not</strong> use raw model direction; use drift/flat</td>
+<td>Avoid model direction</td>
+<td>Worst cell; model fades a grind higher</td>
+</tr>
+<tr>
+<td><strong>Up momentum</strong></td>
+<td>Reduce model weight; prefer drift</td>
+<td>Avoid raw model direction</td>
+<td>Predicted-up 0–8%, direction 34–41%</td>
+</tr>
+<tr>
+<td><strong>Down momentum</strong></td>
+<td>Model can be useful (direction 68.6% at 1m)</td>
+<td>Useful (direction 70.6% at 3m)</td>
+<td>Mean-reversion rebound</td>
+</tr>
+</tbody>
+</table>
+<h3 id="64-expected-performance-out-of-sample-20182026">6.4 Expected performance (out-of-sample 2018–2026)</h3>
+<table>
+<thead>
+<tr>
+<th>Metric</th>
+<th style="text-align: right;">1 month</th>
+<th style="text-align: right;">3 months</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Median path MAPE</td>
+<td style="text-align: right;"><strong>1.88%</strong></td>
+<td style="text-align: right;"><strong>3.42%</strong></td>
+</tr>
+<tr>
+<td>Mean path MAPE</td>
+<td style="text-align: right;">2.57%</td>
+<td style="text-align: right;">4.39%</td>
+</tr>
+<tr>
+<td>Horizon direction</td>
+<td style="text-align: right;"><strong>61.6%</strong></td>
+<td style="text-align: right;"><strong>58.3%</strong></td>
+</tr>
+<tr>
+<td>±2% hit rate</td>
+<td style="text-align: right;"><strong>38.4%</strong></td>
+<td style="text-align: right;">8.3%</td>
+</tr>
+<tr>
+<td>Beat naive</td>
+<td style="text-align: right;">48.0%</td>
+<td style="text-align: right;"><strong>52.8%</strong></td>
+</tr>
+<tr>
+<td>Win vs raw model</td>
+<td style="text-align: right;"><strong>67.1%</strong></td>
+<td style="text-align: right;"><strong>63.9%</strong></td>
+</tr>
+<tr>
+<td>Bias</td>
+<td style="text-align: right;">+0.23%</td>
+<td style="text-align: right;">+0.14%</td>
+</tr>
+</tbody>
+</table>
+<h3 id="65-suggested-use-and-sizing">6.5 Suggested use and sizing</h3>
+<p>These are data-informed suggestions, not investment advice:</p>
+<ol>
+<li><strong>Use 1 month as the primary trading horizon.</strong> Error is lower, ±2% hit rate is higher, and 61.6% direction is a usable edge. The 3-month model is better for planning and band-setting than for directional spot trades.</li>
+<li><strong>Size by regime.</strong>
+   - Neutral: lower directional confidence (40%) → use for level planning or small tactical positions.
+   - Bull/bear gated: direction 54–80% → modest directional risk.
+   - High-vol: direction historically strong but tails are fat → use stops and smaller size.</li>
+<li><strong>Always set a stop.</strong> The ±2% hit rate is 38.4% at 1 month and 8.3% at 3 months (gated), so the forecast is not a precise target. Use a volatility-based stop (e.g., 1.5–2× ATR) and a time stop at the horizon.</li>
+<li><strong>Do not trade the raw model's direction in a low-vol bull trend.</strong> This is a consistently weak family of cells. The 3-month bull + normal-vol cell had 8.78% median MAPE, 36% direction, and a 12.8% beat rate; the 1-month bull + low-vol cell had 6.34% MAPE, 41.4% direction, and a 13.8% beat rate. The model fades the grind higher.</li>
+<li><strong>Prefer the ridge stack for 3-month bands.</strong> Its ±2% hit rate was 22.2% vs 8.3% for the gated blend, at the cost of a slightly higher median error (3.83% vs 3.42%).</li>
+<li><strong>Treat the 6-month cycle as monthly-only.</strong> Monthly bars: 7.30% median; weekly: 13.86%. There is no evidence for weekly bars.</li>
+</ol>
+<h3 id="66-why-this-strategy-is-data-backed">6.6 Why this strategy is data-backed</h3>
+<ul>
+<li>It is built on the two most robust patterns in the study: <strong>the raw model's neutral-regime skill</strong> and <strong>its bull/bear contrarian bias</strong>.</li>
+<li>The overlay's improvement holds in both development (2008–2017) and evaluation (2018–2026), and it wins against the raw model in 64–67% of origins.</li>
+<li>It does not rely on a single indicator or a black-box fit. The key inputs are transparent: 200-DMA distance, trailing drift, and the Kronos path.</li>
+<li>The optional ridge stack adds external indicators with a clear economic direction (VIX, USD/INR, S&amp;P 500), but the simple version is preferred because it is more stable and easier to monitor.</li>
+</ul>
+<h3 id="67-what-would-make-the-strategy-fail">6.7 What would make the strategy fail</h3>
+<ul>
+<li>A regime it has not seen: a persistent low-volatility bull grind, a currency crisis, or a structural break in Nifty behavior.</li>
+<li>A change in the model's bias after fine-tuning or a model update.</li>
+<li>Heavy overlap in the evaluation windows; the effective sample is smaller than the headline count.</li>
+<li>A drift baseline that stops working if Nifty's long-term upward drift changes.</li>
+<li>Transaction costs and slippage, which are not modeled.</li>
+</ul>
+<hr />
+<h2 id="7-implementation-blueprint">7. Implementation blueprint</h2>
+<h3 id="71-minimal-production-pipeline">7.1 Minimal production pipeline</h3>
+<pre><code class="language-python"># 1. Data
+df = load_daily_ohlcv(&quot;NIFTY&quot;)
+df = add_indicators(df)          # SMA200, vol21, vol_ratio, RSI, ATR, momentum
+ext = load_external_indicators() # VIX, SPX, USDINR, crude, BankNifty
+df = align_external(df, ext)
+
+# 2. Model
+tokenizer = KronosTokenizer.from_pretrained(&quot;NeoQuasar/Kronos-Tokenizer-base&quot;)
+model = Kronos.from_pretrained(&quot;NeoQuasar/Kronos-base&quot;)
+predictor = KronosPredictor(model, tokenizer, max_context=512)
+
+# 3. Forecast
+h = 21 if horizon == &quot;1m&quot; else 63
+hist = df.iloc[-256:]
+kronos_path = predictor.predict(
+    df=hist[[&quot;open&quot;,&quot;high&quot;,&quot;low&quot;,&quot;close&quot;,&quot;volume&quot;,&quot;amount&quot;]],
+    x_timestamp=hist.index.to_series(),
+    y_timestamp=future_timestamps,
+    pred_len=h, T=1.0, top_p=0.9, sample_count=3,
+)[&quot;close&quot;].to_numpy()
+
+# 4. Overlay
+trend_dist = df[&quot;close&quot;].iloc[-1] / df[&quot;sma200&quot;].iloc[-1] - 1
+mu = np.log(df[&quot;close&quot;]).diff().tail(252).mean()
+drift_path = df[&quot;close&quot;].iloc[-1] * np.exp(mu * np.arange(1, h + 1))
+
+if abs(trend_dist) &lt;= 0.02:
+    final_path = kronos_path
+else:
+    final_path = 0.10 * kronos_path + 0.90 * drift_path
+
+# 5. Signal
+expected_return = final_path[-1] / df[&quot;close&quot;].iloc[-1] - 1
+signal = np.sign(expected_return)
+</code></pre>
+<h3 id="72-operational-checklist">7.2 Operational checklist</h3>
+<ul>
+<li>[ ] Freeze the model version and tokenizer version.</li>
+<li>[ ] Log the forecast origin, context window, indicators, and path.</li>
+<li>[ ] Confirm no NaNs in OHLCV or indicators.</li>
+<li>[ ] Compute the 200-DMA and trailing drift on a clean adjusted series.</li>
+<li>[ ] Verify the neutral gate (<code>|trend_dist| ≤ 2%</code>) and record the regime.</li>
+<li>[ ] Store the raw Kronos path and the final path separately.</li>
+<li>[ ] Record the direction and expected return, plus the optional ridge band.</li>
+<li>[ ] Compare the realized path with both the raw model and the overlay.</li>
+<li>[ ] Update rolling metrics: median MAPE, direction hit, bias, win rate vs drift/naive.</li>
+<li>[ ] If the 20-forecast rolling median MAPE exceeds the historical 90th percentile, reduce risk or pause.</li>
+</ul>
+<h3 id="73-monitoring-dashboard">7.3 Monitoring dashboard</h3>
+<p>Track weekly:</p>
+<table>
+<thead>
+<tr>
+<th>Metric</th>
+<th>Target / alert</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>20-forecast median MAPE (1m)</td>
+<td>Alert if &gt; 4% (historical eval 1.88%)</td>
+</tr>
+<tr>
+<td>20-forecast direction hit</td>
+<td>Alert if &lt; 50%</td>
+</tr>
+<tr>
+<td>Signed bias</td>
+<td>Alert if</td>
+</tr>
+<tr>
+<td>Win rate vs drift</td>
+<td>Alert if &lt; 45%</td>
+</tr>
+<tr>
+<td>Regime mix</td>
+<td>Alert if bull/bear share exceeds historical range</td>
+</tr>
+<tr>
+<td>Data freshness</td>
+<td>Missing external data → fall back to simple gate</td>
+</tr>
+<tr>
+<td>Model version</td>
+<td>Log any change</td>
+</tr>
+</tbody>
+</table>
+<h3 id="74-retraining-recalibration">7.4 Retraining / recalibration</h3>
+<ul>
+<li><strong>Drift baseline:</strong> no training; recompute <code>mu</code> daily from the trailing 252 sessions.</li>
+<li><strong>Neutral threshold:</strong> 2% was used in this study. Re-validate on rolling windows; do not tune on the evaluation period.</li>
+<li><strong>Ridge stack:</strong> retrain monthly or quarterly on an expanding window; keep strong regularization (λ≈5) and a minimum of 80 prior forecasts.</li>
+<li><strong>Kronos:</strong> fine-tune on Nifty data using <code>finetune_csv/</code> after collecting enough history; then re-run the full walk-forward study before deploying.</li>
+</ul>
+<hr />
+<h2 id="8-risks-limitations-and-what-would-change-the-conclusion">8. Risks, limitations, and what would change the conclusion</h2>
+<h3 id="81-statistical-limitations">8.1 Statistical limitations</h3>
+<ul>
+<li><strong>Overlapping windows:</strong> The 923 base-study forecasts and 223 overlay forecasts overlap heavily. The effective independent sample is much smaller than the headline count.</li>
+<li><strong>Small evaluation samples:</strong> The 3-month evaluation has 36 forecasts; the by-regime cells can have 5–24. The 3-month bear result (n=5) is especially fragile.</li>
+<li><strong>Single instrument, single history:</strong> Nifty 50, 2007–2026. Results may not transfer to other indices, sectors, or time periods.</li>
+<li><strong>Parameter selection:</strong> The neutral threshold (2%), blend weight (10%), and trend-tilt alpha were chosen on historical data. Even with a dev/eval split, multiple testing can overstate the edge.</li>
+<li><strong>No transaction costs:</strong> No brokerage, slippage, taxes, or market impact. A 61.6% direction hit rate can disappear after costs if the edge is small.</li>
+<li><strong>Drift baseline strength:</strong> Nifty has a long-term upward drift. Much of the improvement is shrinkage toward that drift, not new alpha. Beating a random-walk-with-drift baseline is harder than beating the raw model.</li>
+</ul>
+<h3 id="82-model-limitations">8.2 Model limitations</h3>
+<ul>
+<li>Kronos was not fine-tuned on Nifty. Its contrarian bias is a learned prior, not a Nifty-specific insight.</li>
+<li>The model has no explicit elapsed-time feature; weekly bars are a domain shift.</li>
+<li>The mean of sampled paths is used; a median or quantile path may be more robust.</li>
+<li>The base model is the largest released checkpoint (<code>Kronos-large</code> is not public).</li>
+</ul>
+<h3 id="83-what-would-change-the-conclusion">8.3 What would change the conclusion</h3>
+<ul>
+<li><strong>Fine-tuning on Nifty</strong> could remove the contrarian bias and make the raw model competitive, reducing the need for a 90% drift blend.</li>
+<li><strong>A different sampling scheme</strong> (median of many paths, lower temperature) could change the error distribution.</li>
+<li><strong>A different regime definition</strong> (e.g., 50/200 cross, ADX, VIX term structure) could improve the gate.</li>
+<li><strong>A structural change in Nifty</strong> (lower drift, higher volatility, new market microstructure) could break the drift baseline.</li>
+<li><strong>Transaction costs</strong> could erase the directional edge.</li>
+</ul>
+<hr />
+<h2 id="9-next-steps">9. Next steps</h2>
+<ol>
+<li><strong>Fine-tune Kronos on Nifty daily data.</strong> Use <code>finetune_csv/</code> with the 2007–2026 OHLCV. Fine-tune the tokenizer first, then the predictor. Re-run the same walk-forward protocol.</li>
+<li><strong>Test a median-of-many-paths forecast.</strong> Use <code>sample_count=10–20</code> and take the median path; compare with the mean. This may reduce outlier drift and improve the ridge stack.</li>
+<li><strong>Add flow and breadth data.</strong> FII/DII flows, advance-decline, sector breadth, and India VIX term structure are natural next features. They may improve the regime gate more than another price indicator.</li>
+<li><strong>Build a proper strategy backtest.</strong> Add entry/exit rules, transaction costs, position sizing, and risk limits. Measure Sharpe, drawdown, and turnover, not just MAPE.</li>
+<li><strong>Paper-trade the gated blend for 3–6 months.</strong> Track the monitoring dashboard before committing capital.</li>
+<li><strong>Stress-test crisis windows.</strong> Re-run on 2008, 2013 taper, 2020 COVID, and 2022. The overlay's bear-market behavior is the least understood part.</li>
+</ol>
+<hr />
+<h2 id="10-appendices">10. Appendices</h2>
+<h3 id="a-metric-definitions">A. Metric definitions</h3>
+<ul>
+<li><strong>MAPE</strong> = mean(|predicted / actual − 1|) × 100 across the path.</li>
+<li><strong>Median MAPE</strong> = median of forecast-level MAPE; robust to crisis outliers.</li>
+<li><strong>RMSE%</strong> = sqrt(mean((predicted − actual)²)) / origin close × 100.</li>
+<li><strong>End direction</strong> = sign(predicted end − origin close) equals sign(actual end − origin close).</li>
+<li><strong>Path direction</strong> = mean(sign(daily predicted change) equals sign(daily actual change)) × 100.</li>
+<li><strong>±2% hit</strong> = |predicted end / actual end − 1| ≤ 2%.</li>
+<li><strong>Beat naive</strong> = forecast MAPE &lt; MAPE of carrying the last close flat.</li>
+<li><strong>Bias</strong> = mean(predicted end / actual end − 1) × 100.</li>
+</ul>
+<h3 id="b-base-study-summary-tables">B. Base-study summary tables</h3>
+<p>Full tables:</p>
+<ul>
+<li><code>base_study/summary_by_horizon.csv</code></li>
+<li><code>base_study/summary_common_period.csv</code></li>
+<li><code>base_study/summary_trend_regime.csv</code></li>
+<li><code>base_study/summary_vol_regime.csv</code></li>
+<li><code>base_study/summary_momentum.csv</code></li>
+<li><code>base_study/summary_window_regime.csv</code></li>
+<li><code>base_study/summary_window_vol.csv</code></li>
+<li><code>base_study/scenario_ranking.csv</code></li>
+</ul>
+<h3 id="c-overlay-study-tables">C. Overlay-study tables</h3>
+<ul>
+<li><code>overlay/overlay_summary.csv</code></li>
+<li><code>overlay/overlay_forecasts.csv</code></li>
+<li><code>overlay/overlay_by_regime.csv</code></li>
+<li><code>overlay/paths.csv</code></li>
+<li><code>overlay/meta.csv</code></li>
+<li><code>overlay/external_features.csv</code></li>
+</ul>
+<h3 id="d-figures">D. Figures</h3>
+<table>
+<thead>
+<tr>
+<th>Figure</th>
+<th>File</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Daily accuracy by horizon</td>
+<td><code>base_study/mape_by_horizon.png</code></td>
+</tr>
+<tr>
+<td>Trend-regime heatmap</td>
+<td><code>base_study/heatmap_trend.png</code></td>
+</tr>
+<tr>
+<td>Direction heatmap</td>
+<td><code>base_study/heatmap_direction.png</code></td>
+</tr>
+<tr>
+<td>Volatility heatmap</td>
+<td><code>base_study/heatmap_vol.png</code></td>
+</tr>
+<tr>
+<td>Cycle comparison</td>
+<td><code>base_study/cycle_comparison.png</code></td>
+</tr>
+<tr>
+<td>Model vs naive</td>
+<td><code>base_study/model_vs_naive.png</code></td>
+</tr>
+<tr>
+<td>Beat-naive rates</td>
+<td><code>base_study/beat_naive.png</code></td>
+</tr>
+<tr>
+<td>Directional bias</td>
+<td><code>base_study/directional_bias.png</code></td>
+</tr>
+<tr>
+<td>Yearly accuracy</td>
+<td><code>base_study/yearly_mape.png</code></td>
+</tr>
+<tr>
+<td>Overlay comparison</td>
+<td><code>overlay/overlay_variants.png</code></td>
+</tr>
+<tr>
+<td>Overlay examples</td>
+<td><code>overlay/overlay_examples.png</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="e-reproducibility">E. Reproducibility</h3>
+<pre><code class="language-powershell"># Base study (923 forecasts)
+.\.venv\Scripts\python.exe nifty_base_study.py
+.\.venv\Scripts\python.exe nifty_study_report.py
+
+# Overlay paths (223 forecasts) and evaluation
+.\.venv\Scripts\python.exe nifty_overlay_study.py
+.\.venv\Scripts\python.exe nifty_overlay_analysis.py
+</code></pre>
+<h3 id="f-glossary">F. Glossary</h3>
+<ul>
+<li><strong>Kronos:</strong> An open-source foundation model for financial K-line data, trained on 45+ global exchanges.</li>
+<li><strong>K-line:</strong> OHLCV candlestick bar.</li>
+<li><strong>Walk-forward:</strong> A backtest that rolls the forecast origin forward, using only past data at each step.</li>
+<li><strong>Drift baseline:</strong> A random walk with drift: <code>last_close × exp(μ × t)</code>.</li>
+<li><strong>Regime:</strong> A market state (trend, volatility, momentum) defined by rules known at the forecast origin.</li>
+<li><strong>Neutral regime:</strong> Price within ±2% of its 200-day moving average.</li>
+<li><strong>Gated overlay:</strong> Apply a correction only in specified regimes.</li>
+<li><strong>Ridge stack:</strong> A regularized linear meta-model that maps indicators and the model forecast to the actual return.</li>
+</ul>
+<hr />
+<p><em>End of report.</em></p></main></body></html>

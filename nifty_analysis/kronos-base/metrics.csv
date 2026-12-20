@@ -1,0 +1,6 @@
+metric,jun_aug,naive_jun_aug,jul_aug,naive_jul_aug
+MAE (pts),743.97,579.52,550.71,381.0
+RMSE (pts),918.76,636.83,651.9,437.63
+MAPE (%),3.11,2.39,2.28,1.56
+Dir. acc (%),49.23,47.69,47.73,54.55
+End error (pts),381.27,-532.65,1420.85,-214.65

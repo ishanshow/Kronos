@@ -1,0 +1,56 @@
+# Fine-tune the Kronos-base predictor on Nifty 50 daily bars (2007-2026).
+# Tokenizer is kept frozen (loaded from the released checkpoint); only the
+# predictor is adapted to Indian index daily-bar dynamics.
+# Run from the repository root (PowerShell):
+#   $env:PYTHONPATH=".;finetune_csv"; .\.venv\Scripts\python.exe finetune_csv\train_sequential.py --config finetune_csv\configs\config_nifty50_daily.yaml
+# The tokenizer is frozen; a local copy of the released tokenizer is expected at
+# finetune_csv/pretrained/Kronos-Tokenizer-base (create with save_pretrained).
+
+data:
+  data_path: "finetune_csv/data/nifty50_daily_2007_2026.csv"
+  lookback_window: 256
+  predict_window: 63
+  max_context: 512
+  clip: 5.0
+  # Chronological split: train 2007-2015, validation 2016-2017, test 2018-2026
+  train_ratio: 0.4287
+  val_ratio: 0.1043
+  test_ratio: 0.4670
+
+training:
+  tokenizer_epochs: 1
+  basemodel_epochs: 2
+  batch_size: 16
+  log_interval: 20
+  num_workers: 0
+  seed: 42
+  tokenizer_learning_rate: 0.0001
+  predictor_learning_rate: 0.00001
+  adam_beta1: 0.9
+  adam_beta2: 0.95
+  adam_weight_decay: 0.1
+  accumulation_steps: 1
+
+model_paths:
+  pretrained_tokenizer: "NeoQuasar/Kronos-Tokenizer-base"
+  pretrained_predictor: "NeoQuasar/Kronos-base"
+  exp_name: "nifty50_daily_predictor"
+  base_path: "finetune_csv/finetuned"
+  base_save_path: ""
+  finetuned_tokenizer: "finetune_csv/pretrained/Kronos-Tokenizer-base"
+  tokenizer_save_name: "tokenizer"
+  basemodel_save_name: "basemodel"
+
+experiment:
+  name: "nifty50_daily_predictor"
+  description: "Fine-tune Kronos-base predictor on Nifty 50 daily bars (volume-repaired)"
+  use_comet: false
+  train_tokenizer: false
+  train_basemodel: true
+  skip_existing: false
+  pre_trained_tokenizer: true
+  pre_trained_predictor: true
+
+device:
+  use_cuda: true
+  device_id: 0

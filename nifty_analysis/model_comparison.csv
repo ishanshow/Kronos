@@ -1,0 +1,13 @@
+model,seed,horizon,MAPE (%),MAE (pts),RMSE (pts),Dir. acc (%),End error (pts)
+Kronos-small,42,jun_aug,3.554,853.085,1214.348,60.0,-158.166
+Kronos-small,42,jul_aug,1.135,276.513,332.345,59.091,110.162
+Kronos-small,43,jun_aug,3.38,812.5,1057.198,60.0,-178.131
+Kronos-small,43,jul_aug,1.191,287.366,391.687,65.909,130.379
+Kronos-small,44,jun_aug,3.598,863.771,1171.228,56.923,-187.949
+Kronos-small,44,jul_aug,0.759,182.94,275.429,72.727,338.781
+Kronos-base,42,jun_aug,3.106,743.974,918.758,49.231,381.268
+Kronos-base,42,jul_aug,2.277,550.709,651.899,47.727,1420.848
+Kronos-base,43,jun_aug,3.348,801.318,875.506,50.769,523.82
+Kronos-base,43,jul_aug,2.296,554.922,629.749,47.727,986.537
+Kronos-base,44,jun_aug,3.53,845.566,972.429,50.769,155.867
+Kronos-base,44,jul_aug,2.186,528.807,586.871,45.455,962.133

@@ -74,3 +74,16 @@ venv.bak/
 temp/
 tmp/
 .python-version
+
+# Nifty improvement caches (downloaded data / raw forecasts / news cache)
+nifty_analysis/improved/news_cache/
+nifty_analysis/improved/news_headlines.csv
+nifty_analysis/improved/forecasts/*_paths.csv
+nifty_analysis/improved/sector_ohlcv/
+nifty_analysis/improved/macro_closes.csv
+nifty_analysis/improved/heavyweight_volume.csv
+nifty_analysis/improved/volume_proxy_raw.csv
+nifty_analysis/improved/nifty_daily_extended.csv
+nifty_analysis/improved/*.log
+finetune_csv/pretrained/
+finetune_csv/finetuned/
