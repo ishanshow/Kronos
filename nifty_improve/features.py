@@ -17,11 +17,20 @@ import numpy as np
 import pandas as pd
 
 from . import IMPROVED_DIR
+from .breadth import BREADTH_FEATURES, BREADTH_PATH, build_breadth_features
 from .data import (
     BASE_START,
     build_macro_data,
     build_sector_data,
     load_nifty_daily,
+)
+from .derivatives import (
+    DERIV_FEATURES_PATH,
+    FLOW_FEATURES,
+    FLOW_FEATURES_PATH,
+    OPTION_FEATURES,
+    PARTICIPANT_FEATURES,
+    POI_FEATURES_PATH,
 )
 from .news import NEWS_DAILY_PATH, align_news_to_trading_days
 
@@ -51,6 +60,9 @@ NEWS_FEATURES = [
     "ev_rate_cut", "ev_rate_hike", "ev_inflation_up", "ev_inflation_down",
     "ev_earnings_up", "ev_earnings_down", "ev_global_risk",
 ]
+
+# Derivatives/positioning/flow/breadth features added in v2
+DERIV_FEATURES = OPTION_FEATURES + PARTICIPANT_FEATURES
 
 # Legacy feature set used in the original overlay ridge stack.
 LEGACY_RIDGE_FEATURES = [
@@ -93,11 +105,17 @@ def load_market_bundle(extended: bool = False) -> dict:
 
 
 def build_feature_frame(bundle: dict, news_daily: pd.DataFrame | None = None,
-                        news_lag: int = 1) -> pd.DataFrame:
+                        news_lag: int = 1,
+                        derivatives: pd.DataFrame | None = None,
+                        participant: pd.DataFrame | None = None,
+                        flow: pd.DataFrame | None = None,
+                        breadth: pd.DataFrame | None = None) -> pd.DataFrame:
     """Build the daily feature matrix aligned to Nifty trading days.
 
     All features use information known at the close of each date (news is
-    shifted by one trading day by default to avoid after-close leakage).
+    shifted by one trading day by default; foreign cash-flow series are also
+    lagged one trading day; exchange EOD bhavcopy/participant OI are treated
+    as available after the close for the next session).
     """
     nifty = bundle["nifty"]
     sectors = bundle["sectors"]
@@ -195,11 +213,68 @@ def build_feature_frame(bundle: dict, news_daily: pd.DataFrame | None = None,
         if col not in features.columns:
             features[col] = NEWS_FILL.get(col, 0.0)
 
+    blocks = []
+
+    # ------------------------------------------------- breadth
+    if breadth is None and BREADTH_PATH.exists():
+        breadth = pd.read_csv(BREADTH_PATH, index_col=0, parse_dates=True)
+    if breadth is not None and not breadth.empty:
+        b = breadth.reindex(nifty.index).ffill()
+        cols = [c for c in BREADTH_FEATURES if c in b.columns]
+        if cols:
+            blocks.append(b[cols].astype(float))
+    for col in BREADTH_FEATURES:
+        if col not in features.columns and not any(col in blk.columns for blk in blocks):
+            features[col] = 0.0
+
+    # ------------------------------------------------- derivatives / options
+    if derivatives is None and DERIV_FEATURES_PATH.exists():
+        derivatives = pd.read_csv(DERIV_FEATURES_PATH, index_col=0, parse_dates=True)
+    if derivatives is not None and not derivatives.empty:
+        d_al = derivatives.reindex(nifty.index)
+        cols = [c for c in OPTION_FEATURES if c in d_al.columns]
+        if cols:
+            blocks.append(d_al[cols].astype(float))
+    for col in OPTION_FEATURES:
+        if col not in features.columns and not any(col in blk.columns for blk in blocks):
+            features[col] = 0.0
+
+    # ------------------------------------------------- participant-wise OI
+    if participant is None and POI_FEATURES_PATH.exists():
+        participant = pd.read_csv(POI_FEATURES_PATH, index_col=0, parse_dates=True)
+    if participant is not None and not participant.empty:
+        p_al = participant.reindex(nifty.index)
+        cols = [c for c in PARTICIPANT_FEATURES if c in p_al.columns]
+        if cols:
+            blocks.append(p_al[cols].astype(float))
+    for col in PARTICIPANT_FEATURES:
+        if col not in features.columns and not any(col in blk.columns for blk in blocks):
+            features[col] = 0.0
+
+    # ------------------------------------------------- cash flows (lag 1 day)
+    if flow is None and FLOW_FEATURES_PATH.exists():
+        flow = pd.read_csv(FLOW_FEATURES_PATH, index_col=0, parse_dates=True)
+    if flow is not None and not flow.empty:
+        f_al = flow.reindex(nifty.index.union(flow.index)).sort_index().ffill()
+        f_al = f_al.reindex(nifty.index).shift(1)
+        cols = [c for c in FLOW_FEATURES if c in f_al.columns]
+        if cols:
+            blocks.append(f_al[cols].astype(float))
+    for col in FLOW_FEATURES:
+        if col not in features.columns and not any(col in blk.columns for blk in blocks):
+            features[col] = 0.0
+
+    if blocks:
+        features = pd.concat([features] + blocks, axis=1)
+        features = features.loc[:, ~features.columns.duplicated()]
+
     # Fill remaining NaNs with sensible defaults
     defaults = {
         "vix_pct": 0.5, "vol_ratio": 1.0, "rsi_c": 0.0, "atr_pct": 0.01,
         "sector_breadth_21": 0.5, "sector_breadth_50dma": 0.5,
         "sector_dispersion_21": 0.0,
+        "opt_pcr_oi_near": 1.0, "opt_pcr_oi_all": 1.0,
+        "opt_iv_skew": 0.0, "opt_iv_term": 0.0,
     }
     features = features.fillna(defaults).fillna(0.0)
     return features
@@ -213,6 +288,11 @@ def feature_columns(groups: list[str]) -> list[str]:
         "sector": SECTOR_FEATURES,
         "news": NEWS_FEATURES,
         "legacy": LEGACY_RIDGE_FEATURES,
+        "breadth": BREADTH_FEATURES,
+        "options": OPTION_FEATURES,
+        "participant": PARTICIPANT_FEATURES,
+        "flow": FLOW_FEATURES,
+        "deriv": DERIV_FEATURES,
     }
     cols: list[str] = []
     for g in groups:

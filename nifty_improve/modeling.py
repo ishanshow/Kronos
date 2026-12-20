@@ -175,15 +175,26 @@ class RidgeModel:
         self.beta_: np.ndarray | None = None
         self.cols_: list[str] | None = None
 
-    def fit(self, df: pd.DataFrame, y: np.ndarray, cols: list[str]):
+    def fit(self, df: pd.DataFrame, y: np.ndarray, cols: list[str],
+            sample_weight: np.ndarray | None = None):
         X = _prep_x(df, cols)
         self.cols_ = list(cols)
-        self.mu_ = X.mean(axis=0)
-        self.sd_ = X.std(axis=0) + 1e-9
+        if sample_weight is None:
+            w = np.ones(len(X), dtype=float)
+        else:
+            w = np.asarray(sample_weight, dtype=float)
+            w = np.where(np.isfinite(w) & (w > 0), w, 0.0)
+            if w.sum() == 0:
+                w = np.ones(len(X), dtype=float)
+        w = w / w.mean()
+        self.mu_ = np.average(X, axis=0, weights=w)
+        var = np.average((X - self.mu_) ** 2, axis=0, weights=w)
+        self.sd_ = np.sqrt(var) + 1e-9
         Xs = np.column_stack([np.ones(len(X)), (X - self.mu_) / self.sd_])
         reg = np.eye(Xs.shape[1]) * self.lam
         reg[0, 0] = 0.0
-        self.beta_ = np.linalg.solve(Xs.T @ Xs + reg, Xs.T @ y)
+        Xw = Xs * w[:, None]
+        self.beta_ = np.linalg.solve(Xw.T @ Xs + reg, Xw.T @ y)
         return self
 
     def predict(self, df: pd.DataFrame) -> np.ndarray:

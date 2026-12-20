@@ -84,7 +84,16 @@ nifty_analysis/improved/macro_closes.csv
 nifty_analysis/improved/heavyweight_volume.csv
 nifty_analysis/improved/volume_proxy_raw.csv
 nifty_analysis/improved/nifty_daily_extended.csv
+nifty_analysis/improved/**/*.log
 nifty_analysis/improved/*.log
 nifty_analysis/improved/cases/*.log
+nifty_analysis/improved/derivatives_cache/
+nifty_analysis/improved/participant_oi_cache/
+nifty_analysis/improved/nifty50_constituents_close.csv
+nifty_analysis/improved/fpi_daily_cache.csv
+nifty_analysis/improved/v2_explore*
+nifty_analysis/improved/v2_models*
+nifty_analysis/improved/v2_hedge*
+nifty_analysis/improved/v2_feature_ic*
 finetune_csv/pretrained/
 finetune_csv/finetuned/
