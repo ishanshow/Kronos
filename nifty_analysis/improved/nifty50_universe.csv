@@ -1,0 +1,106 @@
+symbol,ticker,company,industry,sector_yahoo,float_shares,shares_outstanding,current_member,available
+ABB,ABB.NS,ABB India Limited,Industrials,Industrials,51731838.0,211908375.0,False,True
+ACC,ACC.NS,ACC Limited,Basic Materials,Basic Materials,71149697.0,187787263.0,False,True
+ADANIENT,ADANIENT.NS,Adani Enterprises Ltd.,Metals & Mining,Energy,359628899.0,1352949234.0,True,True
+ADANIPORTS,ADANIPORTS.NS,Adani Ports and Special Economic Zone Ltd.,Services,Industrials,872629488.0,2303959098.0,True,True
+AMBUJACEM,AMBUJACEM.NS,Ambuja Cements Limited,Basic Materials,Basic Materials,811094872.0,2484817186.0,False,True
+APOLLOHOSP,APOLLOHOSP.NS,Apollo Hospitals Enterprise Ltd.,Healthcare,Healthcare,99583001.0,143784657.0,True,True
+ASIANPAINT,ASIANPAINT.NS,Asian Paints Ltd.,Consumer Durables,Basic Materials,501824435.0,958464572.0,True,True
+AUROPHARMA,AUROPHARMA.NS,Aurobindo Pharma Limited,Healthcare,Healthcare,273527536.0,575377895.0,False,True
+AXISBANK,AXISBANK.NS,Axis Bank Ltd.,Financial Services,Financial Services,2812484606.0,3116186187.0,True,True
+BAJAJ-AUTO,BAJAJ-AUTO.NS,Bajaj Auto Ltd.,Automobile and Auto Components,Consumer Cyclical,107873133.0,274577733.0,True,True
+BAJAJFINSV,BAJAJFINSV.NS,Bajaj Finserv Ltd.,Financial Services,Financial Services,577891514.0,1600244726.0,True,True
+BAJFINANCE,BAJFINANCE.NS,Bajaj Finance Ltd.,Financial Services,Financial Services,2678224905.0,6338050270.0,True,True
+BANKBARODA,BANKBARODA.NS,Bank of Baroda Limited,Financial Services,Financial Services,1853915383.0,5171362179.0,False,True
+BEL,BEL.NS,Bharat Electronics Ltd.,Capital Goods,Industrials,3483895181.0,7309778829.0,True,True
+BHARTIARTL,BHARTIARTL.NS,Bharti Airtel Ltd.,Telecommunication,Communication Services,2972466556.0,6238989928.0,True,True
+BHEL,BHEL.NS,Bharat Heavy Electricals Limited,Industrials,Industrials,1454176939.0,3482063355.0,False,True
+BOSCHLTD,BOSCHLTD.NS,Bosch Limited,Consumer Cyclical,Consumer Cyclical,8651867.0,29496100.0,False,True
+BPCL,BPCL.NS,Bharat Petroleum Corporation Limited,Energy,Energy,1851420398.0,4338505488.0,False,True
+BRITANNIA,BRITANNIA.NS,Britannia Industries Limited,Consumer Defensive,Consumer Defensive,117593025.0,240868296.0,False,True
+BSE,BSE.NS,BSE Ltd.,Financial Services,Financial Services,389137703.0,406129077.0,True,True
+CAIRN,,CAIRN,,,,,False,False
+CIPLA,CIPLA.NS,Cipla Ltd.,Healthcare,Healthcare,570106214.0,807891966.0,True,True
+COALINDIA,COALINDIA.NS,Coal India Ltd.,Oil Gas & Consumable Fuels,Energy,2395788133.0,6162728327.0,True,True
+DABUR,DABUR.NS,Dabur India Limited,Consumer Defensive,Consumer Defensive,590033789.0,1774065197.0,False,True
+DIVISLAB,DIVISLAB.NS,Divi's Laboratories Limited,Healthcare,Healthcare,117222323.0,265468580.0,False,True
+DLF,DLF.NS,DLF Limited,Real Estate,Real Estate,594233591.0,2475311706.0,False,True
+DRREDDY,DRREDDY.NS,Dr. Reddy's Laboratories Ltd.,Healthcare,Healthcare,600062374.0,833692280.0,True,True
+EICHERMOT,EICHERMOT.NS,Eicher Motors Ltd.,Automobile and Auto Components,Consumer Cyclical,134402202.0,274547616.0,True,True
+ETERNAL,ETERNAL.NS,Eternal Ltd.,Consumer Services,Consumer Cyclical,6636785714.0,9212774343.0,True,True
+GAIL,GAIL.NS,GAIL (India) Limited,Utilities,Utilities,2695859274.0,6575079643.0,False,True
+GLAXO,GLAXO.NS,GlaxoSmithKline Pharmaceuticals Limited,Healthcare,Healthcare,41284615.0,169406034.0,False,True
+GRASIM,GRASIM.NS,Grasim Industries Ltd.,Construction Materials,Basic Materials,348745275.0,678236431.0,True,True
+HCLTECH,HCLTECH.NS,HCL Technologies Ltd.,Information Technology,Technology,1048627912.0,2706625485.0,True,True
+HDFC,,HDFC,,,,,False,False
+HDFCBANK,HDFCBANK.NS,HDFC Bank Ltd.,Financial Services,Financial Services,15355476461.0,15436197164.0,True,True
+HDFCLIFE,HDFCLIFE.NS,HDFC Life Insurance Company Ltd.,Financial Services,Financial Services,1012372103.0,2172345598.0,True,True
+HEROMOTOCO,HEROMOTOCO.NS,Hero MotoCorp Limited,Consumer Cyclical,Consumer Cyclical,129590522.0,200161822.0,False,True
+HINDALCO,HINDALCO.NS,Hindalco Industries Ltd.,Metals & Mining,Basic Materials,1415008181.0,2219837078.0,True,True
+HINDPETRO,HINDPETRO.NS,Hindustan Petroleum Corporation Limited,Energy,Energy,956066676.0,2127822517.0,False,True
+HINDUNILVR,HINDUNILVR.NS,Hindustan Unilever Ltd.,Fast Moving Consumer Goods,Consumer Defensive,886665290.0,2349591262.0,True,True
+IBULHSGFIN,,IBULHSGFIN,,,,,False,False
+ICICIBANK,ICICIBANK.NS,ICICI Bank Ltd.,Financial Services,Financial Services,7148380100.0,7187241460.0,True,True
+IDEA,IDEA.NS,Vodafone Idea Limited,Communication Services,Communication Services,27850018182.0,108343035001.0,False,True
+IDFC,,IDFC,,,,,False,False
+INDIGO,INDIGO.NS,InterGlobe Aviation Ltd.,Services,Industrials,208150272.0,386667597.0,True,True
+INDUSINDBK,INDUSINDBK.NS,IndusInd Bank Limited,Financial Services,Financial Services,637021131.0,779144712.0,False,True
+INFRATEL,,INFRATEL,,,,,False,False
+INFY,INFY.NS,Infosys Ltd.,Information Technology,Technology,3888589565.0,4050660035.0,True,True
+IOC,IOC.NS,Indian Oil Corporation Limited,Energy,Energy,3373599282.0,14121238383.0,False,True
+IPCL,,IPCL,,,,,False,False
+ITC,ITC.NS,ITC Ltd.,Fast Moving Consumer Goods,Consumer Defensive,9831522951.0,12532969381.0,True,True
+JINDALSTEL,JINDALSTEL.NS,Jindal Steel Limited,Basic Materials,Basic Materials,369365457.0,1017972361.0,False,True
+JIOFIN,JIOFIN.NS,Jio Financial Services Ltd.,Financial Services,Financial Services,3259279106.0,6853141623.0,True,True
+JPASSOCIAT,,JPASSOCIAT,,,,,False,False
+JSWSTEEL,JSWSTEEL.NS,JSW Steel Ltd.,Metals & Mining,Basic Materials,896771040.0,2441881468.0,True,True
+KOTAKBANK,KOTAKBANK.NS,Kotak Mahindra Bank Ltd.,Financial Services,Financial Services,7326768969.0,9950190450.0,True,True
+LT,LT.NS,Larsen & Toubro Ltd.,Construction,Industrials,1143526419.0,1375887184.0,True,True
+LTIM,,LTIM,,,,,False,False
+LUPIN,LUPIN.NS,Lupin Limited,Healthcare,Healthcare,242074286.0,457342662.0,False,True
+M&M,M&M.NS,Mahindra & Mahindra Ltd.,Automobile and Auto Components,Consumer Cyclical,884687250.0,1200762264.0,True,True
+MARUTI,MARUTI.NS,Maruti Suzuki India Ltd.,Automobile and Auto Components,Consumer Cyclical,115721837.0,314402574.0,True,True
+MAXHEALTH,MAXHEALTH.NS,Max Healthcare Institute Ltd.,Healthcare,Healthcare,694118645.0,973713815.0,True,True
+MTNL,MTNL.NS,Mahanagar Telephone Nigam Limited,Communication Services,Communication Services,265529448.0,630000000.0,False,True
+NATIONALUM,NATIONALUM.NS,National Aluminium Company Limited,Basic Materials,Basic Materials,894361856.0,1836631787.0,False,True
+NESTLEIND,NESTLEIND.NS,Nestle India Ltd.,Fast Moving Consumer Goods,Consumer Defensive,701794554.0,1928314320.0,True,True
+NMDC,NMDC.NS,NMDC Limited,Basic Materials,Basic Materials,3442704294.0,8791817550.0,False,True
+NTPC,NTPC.NS,NTPC Ltd.,Power,Utilities,4333893419.0,9696666134.0,True,True
+ONGC,ONGC.NS,Oil & Natural Gas Corporation Ltd.,Oil Gas & Consumable Fuels,Energy,3873657605.0,12580279206.0,True,True
+PNB,PNB.NS,Punjab National Bank,Financial Services,Financial Services,11497682292.0,11492943268.0,False,True
+POWERGRID,POWERGRID.NS,Power Grid Corporation of India Ltd.,Power,Utilities,4323128960.0,9300603819.0,True,True
+RANBAXY,,RANBAXY,,,,,False,False
+RCOM,RCOM.NS,Reliance Communications Limited,Communication Services,Communication Services,2623190876.0,2744254050.0,False,True
+RELCAPITAL,,RELCAPITAL,,,,,False,False
+RELIANCE,RELIANCE.NS,Reliance Industries Ltd.,Oil Gas & Consumable Fuels,Energy,6637879195.0,13532538722.0,True,True
+RELINFRA,RELINFRA.NS,Reliance Infrastructure Limited,Utilities,Utilities,292122132.0,408198356.0,False,True
+RPL,,RPL,,,,,False,False
+RPOWER,RPOWER.NS,Reliance Power Limited,Utilities,Utilities,2883786164.0,4135922168.0,False,True
+SAIL,SAIL.NS,Steel Authority of India Limited,Basic Materials,Basic Materials,1728052424.0,4130525289.0,False,True
+SATYAM,,SATYAM,,,,,False,False
+SBILIFE,SBILIFE.NS,SBI Life Insurance Company Ltd.,Financial Services,Financial Services,415617502.0,1003459121.0,True,True
+SBIN,SBIN.NS,State Bank of India,Financial Services,Financial Services,4070306614.0,9230617586.0,True,True
+SESAGOA,,SESAGOA,,,,,False,False
+SHREECEM,SHREECEM.NS,Shree Cement Limited,Basic Materials,Basic Materials,835688.0,36080748.0,False,True
+SHRIRAMFIN,SHRIRAMFIN.NS,Shriram Finance Ltd.,Financial Services,Financial Services,1768910987.0,2353165651.0,True,True
+SIEMENS,SIEMENS.NS,Siemens Limited,Industrials,Industrials,85900076.0,356120505.0,False,True
+STER,,STER,,,,,False,False
+SUNPHARMA,SUNPHARMA.NS,Sun Pharmaceutical Industries Ltd.,Healthcare,Healthcare,830486794.0,2399334970.0,True,True
+SUZLON,SUZLON.NS,Suzlon Energy Limited,Industrials,Industrials,10985504155.0,13747157211.0,False,True
+TATACOMM,TATACOMM.NS,Tata Communications Limited,Communication Services,Communication Services,151310677.0,285159107.0,False,True
+TATACONSUM,TATACONSUM.NS,Tata Consumer Products Ltd.,Fast Moving Consumer Goods,Consumer Defensive,639058160.0,989712902.0,True,True
+TATAPOWER,TATAPOWER.NS,The Tata Power Company Limited,Utilities,Utilities,1650369657.0,3195609483.0,False,True
+TATASTEEL,TATASTEEL.NS,Tata Steel Ltd.,Metals & Mining,Basic Materials,8035922706.0,12471843241.0,True,True
+TCS,TCS.NS,Tata Consultancy Services Ltd.,Information Technology,Technology,1019251435.0,3618087518.0,True,True
+TECHM,TECHM.NS,Tech Mahindra Ltd.,Information Technology,Technology,1074186400.0,1867075083.0,True,True
+TITAN,TITAN.NS,Titan Company Ltd.,Consumer Durables,Consumer Cyclical,361027010.0,887312335.0,True,True
+TMPV,TMPV.NS,Tata Motors Passenger Vehicles Ltd.,Automobile and Auto Components,Consumer Cyclical,2050005126.0,3683044911.0,True,True
+TRENT,TRENT.NS,Trent Ltd.,Consumer Services,Consumer Cyclical,301999561.0,533232301.0,True,True
+ULTRACEMCO,ULTRACEMCO.NS,UltraTech Cement Ltd.,Construction Materials,Basic Materials,113656541.0,294064622.0,True,True
+UNITDSPR,UNITDSPR.NS,United Spirits Limited,Consumer Defensive,Consumer Defensive,269689197.0,710055403.0,False,True
+UNITECH,UNITECH.NS,Unitech Limited,Real Estate,Real Estate,2186134944.0,2616301047.0,False,True
+UPL,UPL.NS,UPL Limited,Basic Materials,Basic Materials,557753286.0,844169318.0,False,True
+VEDL,VEDL.NS,Vedanta Limited,Basic Materials,Basic Materials,1615798396.0,3904801732.0,False,True
+WIPRO,WIPRO.NS,Wipro Limited,Technology,Technology,2888459620.0,9894401683.0,False,True
+YESBANK,YESBANK.NS,Yes Bank Limited,Financial Services,Financial Services,15017295634.0,31392530405.0,False,True
+ZEEL,ZEEL.NS,Zee Entertainment Enterprises Limited,Communication Services,Communication Services,912892340.0,960519420.0,False,True

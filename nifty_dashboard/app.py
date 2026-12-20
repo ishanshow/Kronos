@@ -48,7 +48,8 @@ JOBS_LOCK = threading.Lock()
 MAX_LOG_LINES = 500
 ALLOWED_SOURCES = {
     "nifty", "sectors", "macro", "breadth", "options", "participant",
-    "flows", "news", "forecast21", "forecast30", "forecast63",
+    "flows", "news", "stocks", "alt", "stockfc", "stockagg",
+    "forecast21", "forecast30", "forecast63",
 }
 
 
@@ -275,6 +276,16 @@ def _build_status() -> dict:
     add("flows", "FPI / FII-DII flows", _csv_last_date(p), p, allowed_lag=1)
     p = IMPROVED_DIR / "news_daily.csv"
     add("news", "News headlines & sentiment", _csv_last_date(p), p, allowed_lag=1)
+    p = IMPROVED_DIR / "constituents_ohlcv" / "close.csv"
+    add("stocks", "Nifty 50 constituents (OHLCV & weights)", _csv_last_date(p), p)
+    p = IMPROVED_DIR / "alt_features.csv"
+    add("alt", "Phase-3 alt data (global/ETF/F&O/options)", _csv_last_date(p), p)
+    p = IMPROVED_DIR / "live" / "stock_forecasts_21d.csv"
+    add("stockfc", "Stock-level Kronos forecasts (live)", _csv_last_date(p, "origin_date"), p,
+        note="forecast origin")
+    p = IMPROVED_DIR / "stock_aggregate_features.csv"
+    add("stockagg", "Stock aggregation features", _csv_last_date(p, "origin_date"), p,
+        note="aggregate origin")
     p = IMPROVED_DIR / "v2" / "live" / "v2_forecast_21d.csv"
     add("forecast21", "V2 21d forecast", _forecast_origin_date(p), p, note="forecast origin")
     p = IMPROVED_DIR / "v2" / "live" / "v2_forecast_dec_jan.csv"

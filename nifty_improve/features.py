@@ -33,6 +33,16 @@ from .derivatives import (
     POI_FEATURES_PATH,
 )
 from .news import NEWS_DAILY_PATH, align_news_to_trading_days
+from .alt_data import (
+    ALT_FEATURES,
+    ALT_FEATURES_PATH,
+    ALT_MACRO_FEATURES,
+    ETF_FEATURES,
+    NEWS2_FEATURES,
+    OPTION2_FEATURES,
+    STOCK_DERIV_FEATURES,
+)
+from .constituents import CONSTITUENT_FEATURES
 
 EPS = 1e-9
 
@@ -268,6 +278,22 @@ def build_feature_frame(bundle: dict, news_daily: pd.DataFrame | None = None,
         features = pd.concat([features] + blocks, axis=1)
         features = features.loc[:, ~features.columns.duplicated()]
 
+    # ------------------------------------------------- phase-3 orthogonal features
+    alt = None
+    if ALT_FEATURES_PATH.exists():
+        try:
+            alt = pd.read_csv(ALT_FEATURES_PATH, index_col=0, parse_dates=True)
+            alt = alt.reindex(features.index.union(alt.index)).sort_index()
+            alt = alt.ffill(limit=5).reindex(features.index)
+            alt = alt[[c for c in ALT_FEATURES if c in alt.columns]]
+            features = pd.concat([features, alt], axis=1)
+            features = features.loc[:, ~features.columns.duplicated()]
+        except Exception:
+            alt = None
+    for col in ALT_FEATURES:
+        if col not in features.columns:
+            features[col] = 0.0
+
     # Fill remaining NaNs with sensible defaults
     defaults = {
         "vix_pct": 0.5, "vol_ratio": 1.0, "rsi_c": 0.0, "atr_pct": 0.01,
@@ -293,6 +319,13 @@ def feature_columns(groups: list[str]) -> list[str]:
         "participant": PARTICIPANT_FEATURES,
         "flow": FLOW_FEATURES,
         "deriv": DERIV_FEATURES,
+        "alt_macro": ALT_MACRO_FEATURES,
+        "etf": ETF_FEATURES,
+        "stockderiv": STOCK_DERIV_FEATURES,
+        "opt2": OPTION2_FEATURES,
+        "news2": NEWS2_FEATURES,
+        "cbreadth": CONSTITUENT_FEATURES,
+        "alt": ALT_FEATURES,
     }
     cols: list[str] = []
     for g in groups:

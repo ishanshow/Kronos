@@ -34,6 +34,10 @@ const SOURCE_LABELS = {
   participant: "Participant-wise OI",
   flows: "FPI / FII-DII flows",
   news: "News headlines & sentiment",
+  stocks: "Nifty 50 constituents (OHLCV & weights)",
+  alt: "Phase-3 alt data (global/ETF/F&O/options)",
+  stockfc: "Stock-level Kronos forecasts (live)",
+  stockagg: "Stock aggregation features",
   forecast21: "V2 21d forecast",
   forecast30: "V2 30d forecast",
   forecast63: "63d forecast base path",
@@ -608,7 +612,8 @@ function setTheme(theme) {
 }
 const PAGE_TITLES = {
   overview: "Overview", forecast: "Probabilistic outlook", signals: "Signals & evidence",
-  derivatives: "Options & F&O", breadth: "Breadth & macro", news: "News & events",
+  derivatives: "Options & F&O", constituents: "Constituents & stocks",
+  breadth: "Breadth & macro", news: "News & events",
   backtest: "Backtest & calibration", methodology: "Methodology & data",
 };
 function switchView(view) {
@@ -796,7 +801,7 @@ function renderSyncContent() {
         </button>
         <button class="sync-action primary" data-sync-action="refetch" ${disabled}>
           <div class="sync-action-top"><span>Refetch live data + rerun forecasts</span><span class="pill amber">1–3 min</span></div>
-          <div class="sync-action-desc">Downloads latest Nifty/sector/macro prices, breadth constituents, NSE option/futures bhavcopy, participant OI, FPI/FII-DII flows and live RSS news; reruns 21d / 30d / 63d Kronos forecasts; rebuilds the dashboard. Needs internet + GPU/CPU inference time.</div>
+          <div class="sync-action-desc">Downloads latest Nifty/sector/macro prices, constituent OHLCV &amp; weights, NSE option/futures bhavcopy, participant OI, FPI/FII-DII flows, Phase-3 alt data and live RSS news; reruns stock-level (50 constituents) and 21d / 30d / 63d Kronos forecasts; rebuilds the dashboard. Needs internet + GPU/CPU inference time (~2–4 min).</div>
         </button>
       </div>
     </div>
@@ -1313,6 +1318,145 @@ function renderDerivatives() {
   return c;
 }
 
+/* ---- Constituents & stocks view ---- */
+const STOCK_GROUPS = { fin: "Financials", it: "IT", energy: "Energy & Power", consumer: "Consumer", other: "Other / Auto" };
+function constituentStocksMerged() {
+  const C = S.data.constituents || {};
+  const bySym = new Map();
+  Object.values(C.horizons || {}).forEach(h => {
+    (h.stocks || []).forEach(st => {
+      const m = bySym.get(st.symbol) || {
+        symbol: st.symbol, name: st.name, industry: st.industry, group: st.group,
+        weight_pct: st.weight_pct, origin_close: st.origin_close,
+      };
+      m[`pred_${h.horizon}`] = st.pred_ret_pct;
+      m[`contrib_${h.horizon}`] = st.contribution_pct;
+      m[`target_${h.horizon}`] = st.pred_end;
+      bySym.set(st.symbol, m);
+    });
+  });
+  return Array.from(bySym.values()).sort((a, b) => b.weight_pct - a.weight_pct);
+}
+function openConstituentDetail(symbol) {
+  const C = S.data.constituents || {};
+  const st = constituentStocksMerged().find(x => x.symbol === symbol);
+  if (!st) return;
+  const rows = Object.values(C.horizons || {}).map(h => `<tr><td>${h.horizon}d</td><td class="num">${fmtPrice(st[`target_${h.horizon}`], 1)}</td>
+    <td class="num ${st[`pred_${h.horizon}`] >= 0 ? "good" : "bad"}">${pf(st[`pred_${h.horizon}`], 2, true)}</td>
+    <td class="num">${pf(st[`contrib_${h.horizon}`], 3, true)}</td></tr>`).join("");
+  const html = `<div class="detail-block"><div class="detail-live">
+      <span class="detail-live-val">${fmtPrice(st.origin_close, 1)}</span>
+      <span class="pill blue">${fnum(st.weight_pct, 2)}% index weight</span>
+      <span class="pill blue">${esc(STOCK_GROUPS[st.group] || st.group)}</span>
+    </div><div class="detail-text" style="margin-top:8px">${esc(st.name || st.symbol)} (${esc(st.symbol)}) · ${esc(st.industry || "—")}</div></div>
+    <div class="detail-block"><div class="detail-label">Kronos stock forecast</div>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>Horizon</th><th class="num">Pred. end</th><th class="num">Pred. return</th><th class="num">Index contribution</th></tr></thead><tbody>${rows}</tbody></table></div>
+    </div>
+    <div class="detail-block"><div class="detail-label">Caveats</div><div class="detail-text">Single-sample batched Kronos-base path with the same 256-bar context as the Nifty model. Stock-level forecasts carry large idiosyncratic error; the index contribution is only a cross-check and attribution signal, not a standalone trade recommendation. Contribution = weight × predicted return; weights use point-in-time free-float approximation.</div></div>`;
+  openDrawer("Constituent forecast", `${st.symbol} · ${st.name || ""}`, html);
+}
+function aggregateCard(h) {
+  if (!h) return "";
+  const rows = constituentStocksMerged();
+  const wsum = h.coverage != null ? h.coverage * 100 : rows.reduce((a, r) => a + (r.weight_pct || 0), 0);
+  return `<section class="card">
+    <div class="card-head"><div><h3 class="card-title">${h.horizon === 21 ? "1-month (21 sessions)" : "3-month (63 sessions)"} stock aggregation</h3>
+      <div class="card-sub">${h.n_names} constituents · ${fnum(wsum, 1)}% free-float weight covered · point-in-time membership</div></div></div>
+    <div class="metric-grid">
+      ${detailCard("Weighted predicted return", pf(h.pred_ret_w_pct, 2, true), `equal-weight ${pf(h.pred_ret_eq_pct, 2, true)} · spread ${pf(h.spread_pct, 2, true)}`)}
+      ${detailCard("Covariance-aware range", `${pf(h.p10_pct, 1, true)} to ${pf(h.p90_pct, 1, true)}`, `10–90% aggregate range · median ${pf(h.median_return_pct, 2, true)}`)}
+      ${detailCard("Predicted breadth", pf(h.breadth_pct, 1), `weighted ${pf(h.breadth_w_pct, 1)} above zero`)}
+      ${detailCard("Cross-sectional dispersion", pf(h.dispersion_pct, 2), `top-5 weight contribution ${pf(h.top5_contrib_pct, 2, true)}`)}
+      ${detailCard("Ex-ante index vol", pf(h.daily_vol_ann_pct, 1), `annualised · ${h.horizon}d σ ${pf(h.horizon_sigma_pct, 2)}`)}
+      ${detailCard("Average predicted return", pf(rows.reduce((a, r) => a + (r[`pred_${h.horizon}`] || 0), 0) / Math.max(rows.length, 1), 2, true), "simple average across constituents")}
+    </div>
+  </section>`;
+}
+function renderConstituents() {
+  const c = $("#view-constituents");
+  const C = S.data.constituents;
+  if (!C || !C.horizons || !Object.keys(C.horizons).length) {
+    c.innerHTML = `<div class="stack"><section class="card"><div class="card-head"><div><h3 class="card-title">Constituents &amp; stocks</h3><div class="card-sub">Stock-level Kronos forecasts are not built yet</div></div></div>
+      ${note("No live constituent forecast snapshot was found. Refresh the <b>Stock-level Kronos forecasts (live)</b> source in the Refresh center, or run <code>python -m nifty_improve.stock_forecasts --mode live</code> then rebuild the dashboard.")}</section></div>`;
+    return c;
+  }
+  const hs = Object.values(C.horizons).sort((a, b) => a.horizon - b.horizon);
+  const h21 = C.horizons["21"], h63 = C.horizons["63"];
+  const stocks = constituentStocksMerged();
+  const maxAbs = Math.max(0.001, ...stocks.map(s => Math.abs((h21 && s.contrib_21) || 0)));
+  const groupRows = Object.keys(STOCK_GROUPS).map(g => {
+    const v21 = h21 ? (h21.sector_contrib[g] || 0) : null;
+    const v63 = h63 ? (h63.sector_contrib[g] || 0) : null;
+    const w = h21 ? (h21.stocks || []).filter(s => s.group === g).reduce((a, s) => a + s.weight_pct, 0) : null;
+    return `<tr><td>${esc(STOCK_GROUPS[g])}</td><td class="num">${w != null ? fnum(w, 1) + "%" : "—"}</td>
+      <td class="num ${(v21 || 0) >= 0 ? "good" : "bad"}">${pf(v21, 2, true)}</td>
+      <td class="num ${(v63 || 0) >= 0 ? "good" : "bad"}">${pf(v63, 2, true)}</td></tr>`;
+  }).join("");
+  const stockRows = stocks.map((s, i) => {
+    const c21 = s.contrib_21, c63 = s.contrib_63;
+    const pct = c21 == null ? 0 : clamp(Math.abs(c21) / maxAbs * 100, 4, 100);
+    return `<tr class="clickable-row" data-constock="${esc(s.symbol)}">
+      <td class="num muted">${i + 1}</td>
+      <td><b>${esc(s.symbol)}</b><div class="muted tiny">${esc(s.name || "")}</div></td>
+      <td class="muted small">${esc(s.industry || "—")}</td>
+      <td class="num">${fnum(s.weight_pct, 2)}%</td>
+      <td class="num">${fmtPrice(s.origin_close, 1)}</td>
+      <td class="num ${(s.pred_21 || 0) >= 0 ? "good" : "bad"}">${pf(s.pred_21, 2, true)}</td>
+      <td class="num">${s.contrib_21 == null ? "—" : `<div class="contrib-cell"><span class="${c21 >= 0 ? "good" : "bad"}">${pf(c21, 3, true)}</span><span class="contrib-track"><span class="contrib-fill ${c21 >= 0 ? "pos" : "neg"}" style="width:${pct}%"></span></span></div>`}</td>
+      <td class="num ${(s.pred_63 || 0) >= 0 ? "good" : "bad"}">${pf(s.pred_63, 2, true)}</td>
+      <td class="num ${(s.contrib_63 || 0) >= 0 ? "good" : "bad"}">${pf(s.contrib_63, 3, true)}</td>
+    </tr>`;
+  }).join("");
+  c.innerHTML = `
+  <div class="stack">
+    <section class="card">
+      <div class="card-head"><div><h3 class="card-title">Stock-level Kronos aggregation</h3>
+        <div class="card-sub">Origin ${fmtDMY(C.origin_date)} · each Nifty 50 stock forecast individually, then weighted by free-float weight, predicted breadth, dispersion and sector contribution</div></div></div>
+      ${note("Every constituent is forecast independently with batched Kronos-base (256-bar context) and aggregated using point-in-time Nifty 50 membership and free-float weights. The aggregate is a cross-check and attribution layer — raw Kronos paths carry a persistent bearish bias (raw Nifty 1m end bias −3.6% in walk-forward), and the V3 retest showed stock aggregation did not reliably beat the V2 headline model, so the headline probabilities still use the V2 central path and the conservative 25% model / 75% climatology mixture.")}
+    </section>
+    <div class="grid grid-2">${aggregateCard(h21)}${aggregateCard(h63)}</div>
+    <div class="grid grid-constituents">
+      <section class="card">
+        <div class="card-head"><div><h3 class="card-title">Sector contribution bridge</h3><div class="card-sub">Weight × predicted return contribution to the index, by industry group</div></div></div>
+        <div class="table-wrap"><table class="data-table"><thead><tr><th>Group</th><th class="num">Weight</th><th class="num">1M contribution</th><th class="num">3M contribution</th></tr></thead><tbody>${groupRows}</tbody></table></div>
+      </section>
+      <section class="card">
+        <div class="card-head"><div><h3 class="card-title">How to read this page</h3><div class="card-sub">Diagnostics, not a deterministic index target</div></div></div>
+        <ul class="method-list">
+          <li><b>Weighted predicted return</b> — free-float weighted average of the 50 stock forecasts; closest to the index's predicted move.</li>
+          <li><b>Equal-weight vs weighted</b> — a positive spread means heavyweights are forecast to lead; negative means broad participation is forecast.</li>
+          <li><b>Predicted breadth</b> — share of constituents with positive predicted return; confirms whether the index call is broad or narrow.</li>
+          <li><b>Dispersion and range</b> — cross-sectional dispersion plus covariance-aware aggregate uncertainty, not independent-stock noise.</li>
+          <li><b>Consistency</b> — after refreshing Nifty prices or any forecast source, refresh <b>Stock-level Kronos forecasts</b> as well so all origins align.</li>
+          <li><b>Validation result</b> — V3 stock aggregation did not beat the V2 headline model out-of-sample (best new 1M stock variant 1.82% vs 1.80% median MAPE; 3M 2.91% vs 2.84%; Brier differences negligible). See Backtest &amp; calibration for the full table.</li>
+        </ul>
+      </section>
+    </div>
+    <section class="card">
+      <div class="card-head"><div><h3 class="card-title">Constituent forecasts</h3>
+        <div class="card-sub">${stocks.length} stocks · sorted by index weight · click any row for details and caveats</div></div>
+        <input class="select-input" id="constSearch" placeholder="Filter symbol / industry…" style="max-width:220px" />
+      </div>
+      <div class="table-wrap"><table class="data-table constituent-table" id="constTable">
+        <thead><tr><th class="num">#</th><th>Stock</th><th>Industry</th><th class="num">Weight</th><th class="num">Last</th>
+          <th class="num">1M pred.</th><th class="num">1M contrib.</th><th class="num">3M pred.</th><th class="num">3M contrib.</th></tr></thead>
+        <tbody>${stockRows}</tbody>
+      </table></div>
+      <div class="small muted" style="margin-top:8px">Predicted returns are Kronos single-sample log-return approximations converted to %. Contribution = index weight × predicted return. Historical validation panel covered the top 15 free-float names (~66% of index weight) at every origin; the live page forecasts all 50 current constituents.</div>
+    </section>
+  </div>`;
+  const search = $("#constSearch", c);
+  if (search) {
+    search.addEventListener("input", () => {
+      const q = search.value.trim().toLowerCase();
+      $$("#constTable tbody tr", c).forEach(tr => {
+        tr.style.display = !q || tr.textContent.toLowerCase().includes(q) ? "" : "none";
+      });
+    });
+  }
+  return c;
+}
+
 /* ---- Breadth & Macro view ---- */
 function renderBreadth() {
   const D = S.data, bm = D.breadth_macro;
@@ -1543,6 +1687,36 @@ function renderBacktest() {
   const strategies = bt.strategies || [];
   const coef = bt.residual_coefficients || [];
   const ft = bt.finetune || [];
+  const v3 = bt.v3_summary || [], v3p = bt.v3_prob || [];
+  const v3Selected = ["gated", "hedge_1m", "ens_resid", "resid_all_new_d0.25",
+    "resid_stock_d0.5", "resid_cbreadth_d0.5", "resid_alt_all_d0.25", "resid_v3_all_d0.25",
+    "ens_v3", "ens_v3_broad", "bma_v3"];
+  const v3ProbMap = new Map(v3p.filter(r => r.period === "eval").map(r => [`${r.horizon}|${r.variant}`, r]));
+  const v3Rows = v3.filter(r => r.period === "eval" && v3Selected.includes(r.variant))
+    .sort((a, b) => (a.horizon - b.horizon) || (a.median_mape - b.median_mape));
+  const v3Card = v3Rows.length ? `
+    <section class="card">
+      <div class="card-head"><div><h3 class="card-title">V3 experiment — stock aggregation &amp; Phase-3 data</h3>
+        <div class="card-sub">Same 223 causal walk-forward origins. Stock-level Kronos forecasts (point-in-time weighted), global rates/risk, ETFs, stock F&amp;O breadth, option tails, news uncertainty and constituent breadth. BMA blends experts by prior ended-forecast error.</div></div></div>
+      <div class="table-wrap"><table class="data-table"><thead><tr>
+        <th>Variant</th><th class="num">H</th><th class="num">n</th><th class="num">Median MAPE</th><th class="num">Direction</th>
+        <th class="num">±2% hit</th><th class="num">Beat naive</th><th class="num">Brier</th><th class="num">Pinball</th><th class="num">80% cover</th>
+      </tr></thead><tbody>
+        ${v3Rows.map(r => {
+          const p = v3ProbMap.get(`${r.horizon}|${r.variant}`) || {};
+          const isV3 = ["resid_stock_d0.5", "resid_cbreadth_d0.5", "resid_alt_all_d0.25", "resid_v3_all_d0.25", "ens_v3", "ens_v3_broad", "bma_v3"].includes(r.variant);
+          return `<tr class="${r.variant === "bma_v3" ? "highlight" : ""}">
+            <td><b>${esc(r.variant)}</b>${isV3 ? ' <span class="pill blue">v3</span>' : ""}</td>
+            <td class="num">${r.horizon === 21 ? "1M" : "3M"}</td><td class="num">${r.n}</td>
+            <td class="num"><b>${pf(r.median_mape, 2)}</b></td><td class="num">${pf(r.end_dir, 1)}</td>
+            <td class="num">${pf(r.hit_2, 1)}</td><td class="num">${pf(r.beat_naive, 1)}</td>
+            <td class="num">${p.brier != null ? fnum(p.brier, 3) : "—"}</td>
+            <td class="num">${p.pinball != null ? fnum(p.pinball, 2) : "—"}</td>
+            <td class="num">${p.cover_80 != null ? pf(p.cover_80, 1) : "—"}</td></tr>`;
+        }).join("")}
+      </tbody></table></div>
+      ${note("V3 blocks are kept only where they improve out-of-sample probabilistic and path metrics; otherwise the V2 model remains the live central forecast. The table is shown in full so negative or mixed evidence is visible.", "")}
+    </section>` : "";
   const html = `
   <div class="stack">
     <section class="card">
@@ -1558,6 +1732,7 @@ function renderBacktest() {
       <div id="btTable" class="table-wrap"></div>
       ${note("Key result: 1M adaptive hedge median MAPE 1.80% vs 1.88% gated (flat 1.86%); 3M residual ensemble 2.86% vs 3.42% gated and raw 5.04%. Edge over flat/random-walk is modest — use ranges and scenarios.", "amber")}
     </section>
+    ${v3Card}
 
     <div class="section-row"><div><h3 class="section-title">Probability calibration</h3><div class="section-sub">Is P(up) actually informative? Brier skill near zero means barely better than base rates — shown openly.</div></div></div>
     <div class="grid grid-2">
@@ -1630,7 +1805,7 @@ function renderMethodology() {
     </section>
     <section class="card">
       <div class="card-head"><div><h3 class="card-title">Reproducibility &amp; commands</h3><div class="card-sub">Run from the repository root with the project virtual environment</div></div></div>
-      ${codeBlock(`# 1. Build / refresh all V2 data (prices, breadth, options bhavcopy, participant OI, flows)\npython nifty_v2_prepare.py\n\n# 2. Re-run walk-forward retest and case validation\npython nifty_v2_backtest.py\npython nifty_v2_case_validation.py\n\n# 3. Rebuild dashboard dataset\npython -m nifty_dashboard.build_data\n\n# 4. Launch the dashboard\npython run_dashboard.py --port 5055`)}
+      ${codeBlock(`# 1. Build / refresh V2 data (prices, breadth, options bhavcopy, participant OI, flows)\npython nifty_v2_prepare.py\n\n# 2. V3 data: constituents, Phase-3 alt data, stock aggregation (and optional batched stock Kronos)\npython nifty_v3_prepare.py\npython nifty_v3_prepare.py --stock-history --stock-cases --stock-live\n\n# 3. Re-run walk-forward retests and case validation\npython nifty_v2_backtest.py\npython nifty_v2_case_validation.py\npython nifty_v3_backtest.py\n\n# 4. Rebuild dashboard dataset\npython -m nifty_dashboard.build_data\n\n# 5. Launch the dashboard\npython run_dashboard.py --port 5055`)}
     </section>
     <section class="card">
       <div class="card-head"><div><h3 class="card-title">Glossary — all metrics, signals &amp; data</h3><div class="card-sub">Click any topic to open a detailed explanation with source and caveats</div></div></div>
@@ -1647,6 +1822,7 @@ function renderView(view) {
   if (view === "forecast") return renderForecast();
   if (view === "signals") return renderSignals();
   if (view === "derivatives") return renderDerivatives();
+  if (view === "constituents") return renderConstituents();
   if (view === "breadth") return renderBreadth();
   if (view === "news") return renderNews();
   if (view === "backtest") return renderBacktest();
@@ -1685,7 +1861,7 @@ async function loadData(showLoader = false) {
   S.rendered = {};
   renderTopbar();
   // reset all view containers
-  ["overview", "forecast", "signals", "derivatives", "breadth", "news", "backtest", "methodology"].forEach(v => { const el = $("#view-" + v); if (el) el.innerHTML = ""; });
+  ["overview", "forecast", "signals", "derivatives", "constituents", "breadth", "news", "backtest", "methodology"].forEach(v => { const el = $("#view-" + v); if (el) el.innerHTML = ""; });
   switchView(S.view);
 }
 
@@ -1717,6 +1893,8 @@ function bindEvents() {
     const syncAction = t.closest("[data-sync-action]");
     const syncSource = t.closest("[data-sync-source]");
     const syncRefresh = t.closest("[data-sync-refresh]");
+    const constock = t.closest("[data-constock]");
+    if (constock) { openConstituentDetail(constock.dataset.constock); return; }
     if (syncSource) { triggerSourceRefresh(syncSource.dataset.syncSource); return; }
     if (syncAction) { triggerSyncAction(syncAction.dataset.syncAction); return; }
     if (syncRefresh) { refreshSyncView(); showToast("Status refreshed"); return; }

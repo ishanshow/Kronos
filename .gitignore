@@ -90,6 +90,15 @@ nifty_analysis/improved/cases/*.log
 nifty_analysis/improved/derivatives_cache/
 nifty_analysis/improved/participant_oi_cache/
 nifty_analysis/improved/nifty50_constituents_close.csv
+nifty_analysis/improved/constituents_ohlcv/
+nifty_analysis/improved/alt_macro_closes.csv
+nifty_analysis/improved/alt_macro_features.csv
+nifty_analysis/improved/constituent_breadth_features.csv
+nifty_analysis/improved/etf_features.csv
+nifty_analysis/improved/news_uncertainty_features.csv
+nifty_analysis/improved/option_enhanced_features.csv
+nifty_analysis/improved/stock_deriv_features.csv
+nifty_analysis/improved/stock_deriv_latest.csv
 nifty_analysis/improved/fpi_daily_cache.csv
 nifty_analysis/improved/v2_explore*
 nifty_analysis/improved/v2_models*

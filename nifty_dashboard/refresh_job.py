@@ -106,6 +106,10 @@ SOURCE_LABELS = {
     "participant": "Participant-wise OI",
     "flows": "FPI / FII-DII flows",
     "news": "News headlines & sentiment",
+    "stocks": "Nifty 50 constituents (OHLCV & weights)",
+    "alt": "Phase-3 alt data (global/ETF/F&O/options)",
+    "stockfc": "Stock-level Kronos forecasts (live)",
+    "stockagg": "Stock aggregation features",
     "forecast21": "V2 21d forecast",
     "forecast30": "V2 30d forecast",
     "forecast63": "63d forecast base path",
@@ -184,6 +188,44 @@ def mode_source(source: str):
         elif source == "forecast63":
             run_script([sys.executable, str(ROOT / "nifty_live_forecast.py"),
                         "--horizon", "63", "--no-live-news"], "63-day live forecast")
+        elif source == "stocks":
+            from nifty_improve.constituents import (
+                build_constituent_breadth,
+                build_current_weights,
+                build_universe_meta,
+                download_constituents_ohlcv,
+            )
+            meta = build_universe_meta(refresh=True)
+            print(f"Constituent universe: {len(meta)} symbols ever in Nifty 50 since 2007, "
+                  f"{int(meta['current_member'].sum())} current, {int(meta['available'].sum())} with data", flush=True)
+            fields = download_constituents_ohlcv(refresh=True)
+            print(f"Constituent OHLCV downloaded: {fields['close'].shape}", flush=True)
+            w = build_current_weights()
+            print(f"Free-float weights built for {len(w)} current members; top-5 weight {w['weight'].head(5).sum():.1%}", flush=True)
+            cb = build_constituent_breadth(refresh=True)
+            print(f"Point-in-time constituent breadth rebuilt: {cb.shape}", flush=True)
+            from nifty_improve.alt_data import build_all_alt_features
+            build_all_alt_features(refresh=False)
+            print("Merged constituent breadth into alt feature store.", flush=True)
+        elif source == "stockfc":
+            run_script([sys.executable, "-m", "nifty_improve.stock_forecasts",
+                        "--mode", "live"], "Stock-level Kronos live forecasts (50 constituents)",
+                       timeout=1200)
+        elif source == "stockagg":
+            from nifty_improve.stock_aggregation import (
+                AGG_PATH,
+                aggregate_history,
+                build_live_constituent_block,
+            )
+            agg = aggregate_history()
+            agg.to_csv(AGG_PATH, index=False)
+            print(f"Stock aggregation features rebuilt: {agg.shape} -> {AGG_PATH.name}", flush=True)
+            build_live_constituent_block()
+            print("Live-origin aggregate rows refreshed from latest stock forecast snapshot.", flush=True)
+        elif source == "alt":
+            from nifty_improve.alt_data import build_all_alt_features
+            alt = build_all_alt_features(refresh=True)
+            print(f"Phase-3 alt features rebuilt: {alt.shape}", flush=True)
     step(2, total, "Rebuilding dashboard dataset")
     from nifty_dashboard.build_data import main as build_dashboard
     try:
@@ -195,7 +237,7 @@ def mode_source(source: str):
 
 
 def mode_refetch():
-    total = 10
+    total = 12
     step(1, total, "Refreshing Nifty 50 daily prices & volume repair")
     from nifty_improve.data import (
         build_macro_data,
@@ -262,7 +304,33 @@ def mode_refetch():
     except Exception as exc:
         print(f"WARN: news refresh failed ({exc}); keeping cached news", flush=True)
 
-    step(9, total, "Re-running live Kronos forecasts (63d base path, 21d V2 hedge, 30d horizon)")
+    step(9, total, "Refreshing Nifty 50 constituent OHLCV, weights and point-in-time breadth")
+    try:
+        from nifty_improve.constituents import (
+            build_constituent_breadth,
+            build_current_weights,
+            build_universe_meta,
+            download_constituents_ohlcv,
+        )
+        build_universe_meta(refresh=True)
+        fields = download_constituents_ohlcv(refresh=True)
+        build_current_weights()
+        cb = build_constituent_breadth(refresh=True)
+        print(f"Constituents refreshed: {fields['close'].shape}; breadth {cb.shape}", flush=True)
+    except Exception as exc:
+        print(f"WARN: constituent refresh failed ({exc}); keeping cached constituent data", flush=True)
+
+    step(10, total, "Refreshing Phase-3 alt data (global rates/risk, ETFs, stock F&O breadth, option tails, news uncertainty)")
+    try:
+        from nifty_improve.alt_data import build_all_alt_features
+        alt = build_all_alt_features(dates=list(nifty.index[-5:]), refresh=True)
+        print(f"Alt features rebuilt: {alt.shape}", flush=True)
+    except Exception as exc:
+        print(f"WARN: alt data refresh failed ({exc}); keeping cached alt features", flush=True)
+
+    step(11, total, "Re-running live Kronos forecasts (stock-level 50 constituents, 63d base path, 21d V2 hedge, 30d horizon)")
+    run_script([sys.executable, "-m", "nifty_improve.stock_forecasts", "--mode", "live"],
+               "Stock-level Kronos live forecasts", timeout=1200)
     # 63d path for the 3-month horizon (writes improved/live/forecast_63d.csv)
     run_script([sys.executable, str(ROOT / "nifty_live_forecast.py"),
                 "--horizon", "63", "--no-live-news"], "63-day live forecast")
@@ -271,7 +339,7 @@ def mode_refetch():
     run_script([sys.executable, str(ROOT / "nifty_v2_live_forecast.py"),
                 "--horizon", "30", "--tag", "dec_jan"], "30-day V2 live forecast (Dec/Jan)")
 
-    step(10, total, "Rebuilding dashboard dataset")
+    step(12, total, "Rebuilding dashboard dataset")
     from nifty_dashboard.build_data import main as build_dashboard
     build_dashboard()
     print("Refetch completed successfully.", flush=True)

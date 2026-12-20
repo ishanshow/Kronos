@@ -37,6 +37,7 @@ from nifty_improve.probabilistic import (
     evaluate_probabilistic,
     live_distribution,
 )
+from nifty_improve.stock_aggregation import build_live_constituent_block
 from nifty_v2_backtest import build_v2_meta
 
 warnings.filterwarnings("ignore", category=FutureWarning)
@@ -838,6 +839,10 @@ def build_backtest_block(nifty):
     v2s = pd.read_csv(IMPROVED_DIR / "v2" / "v2_summary.csv")
     v2s = v2s.replace([np.inf, -np.inf], np.nan)
     out["summary"] = _records(v2s)
+    for fname, key in [("v3_summary.csv", "v3_summary"), ("v3_prob_summary.csv", "v3_prob")]:
+        p3 = IMPROVED_DIR / "v3" / fname
+        if p3.exists():
+            out[key] = _records(pd.read_csv(p3).replace([np.inf, -np.inf], np.nan))
     band = pd.read_csv(IMPROVED_DIR / "v2" / "v2_band_coverage.csv")
     out["band_coverage"] = _records(band)
     coefs_path = IMPROVED_DIR / "v2" / "v2_residual_coefficients.csv"
@@ -1080,6 +1085,11 @@ def main():
     options = build_options_block(nifty, features)
     breadth_macro = build_breadth_macro_block(nifty, features, macro_df, sectors)
     news = build_news_events_block(nifty)
+    try:
+        constituents = build_live_constituent_block(last_date)
+    except Exception as exc:
+        print(f"  constituents block skipped: {exc}")
+        constituents = None
     backtest = build_backtest_block(nifty)
     calibration = {
         "hedge_1m": evaluate_probabilistic(meta, v2f, "hedge_1m", 21),
@@ -1107,6 +1117,14 @@ def main():
     options["history"] = deriv_hist
 
     details = build_details()
+    details["stock_aggregation"] = {
+        "title": "Stock-level Kronos aggregation",
+        "definition": "Each Nifty 50 constituent is forecast individually with batched Kronos-base (256-bar context), then combined using point-in-time index membership and free-float weights to produce aggregate predicted return, breadth, dispersion, sector contributions and a covariance-aware range.",
+        "interpretation": "A cross-check and attribution layer for the index forecast: broad participation (high predicted breadth) supports the index path; narrow heavyweights-driven predictions are more fragile. It is not a deterministic index target.",
+        "source": "Nifty 50 constituent OHLCV (Yahoo Finance), NSE Indices constituent list, index replacement history, batched Kronos-base forecasts",
+        "how": "Stock predicted return = log(predicted end close / origin close). Weighted return = sum(weight_i x predicted return_i). Equal-weight return = simple mean. Contribution = weight_i x predicted return_i. Free-float weights approximate official Nifty weights using latest float shares x historical prices; membership is rebuilt at each origin from the index replacement table.",
+        "caveat": "Share counts are a latest snapshot (historical shares outstanding vary), and stock forecasts are single-sample batched paths carrying high idiosyncratic error. History panel: top-15 free-float names (11-15 active per origin, ~55% dev / ~69% eval index weight). Raw Kronos paths have a persistent bearish bias and are not used as the headline index target; the live page forecasts all 50 constituents for attribution.",
+    }
     # Add signal details
     for sig in signals:
         d = details[f"signal_{sig['id']}"] = {
@@ -1129,8 +1147,14 @@ def main():
          "coverage": "2014+ with gaps; 100% of 2018-2026 eval origins", "used_for": "FII/DII/Pro/Client index futures and options positioning"},
         {"name": "FPI / FII-DII cash flows", "vendor": "NSDL via TIGZIG CSV; provisional NSE FII/DII via ChartMine (2026)", "cadence": "Daily (lagged 1 trading day)", "latest": last_date.strftime("%Y-%m-%d"),
          "coverage": "FPI 2004-2026; DII cash 2026 only", "used_for": "Flow z-scores and residual models"},
-        {"name": "Market breadth", "vendor": "Yahoo Finance (49 Nifty 50 constituents + Midcap 50)", "cadence": "Daily", "latest": last_date.strftime("%Y-%m-%d"),
-         "coverage": "Current Nifty 50 membership proxy (minor survivorship bias)", "used_for": "Advance-decline, % above MAs, breadth thrust, dispersion, midcap RS"},
+        {"name": "Market breadth", "vendor": "Yahoo Finance (Nifty 50 constituents + Midcap 50)", "cadence": "Daily", "latest": last_date.strftime("%Y-%m-%d"),
+         "coverage": "Legacy breadth 49 names 2007-2026 (current-membership proxy); V3 constituent breadth uses point-in-time membership from replacement history", "used_for": "Advance-decline, % above MAs, breadth thrust, dispersion, midcap RS, equal-vs-cap weight momentum"},
+        {"name": "Nifty 50 constituents (point-in-time)", "vendor": "NSE Indices constituent CSV; Wikipedia NIFTY 50 replacement table; Yahoo Finance adjusted OHLCV & free-float shares", "cadence": "Daily; universe refreshed on demand", "latest": last_date.strftime("%Y-%m-%d"),
+         "coverage": "91 symbols with OHLCV (2007-2026); exact 50-name membership rebuilt for every origin from 64 index replacements; latest free-float share snapshot", "used_for": "Stock-level Kronos forecasts, weighted aggregation, covariance/risk, constituent breadth"},
+        {"name": "Stock-level Kronos forecasts", "vendor": "Batched Kronos-base on 50 Nifty constituents (RTX GPU)", "cadence": "On refresh (~1 min live) / walk-forward cache", "latest": (constituents or {}).get("origin_date", last_date.strftime("%Y-%m-%d")),
+         "coverage": "Top-15 free-float names (~66% weight) at all 223 walk-forward origin-horizons + Nov/Dec cases; all 50 live constituents for 21d/63d", "used_for": "Aggregate predicted return, predicted breadth, dispersion, sector contribution, covariance-aware error"},
+        {"name": "Phase-3 orthogonal data", "vendor": "Yahoo Finance (US VIX/VVIX, US 5Y/30Y/3M yields, INDA/EEM, copper, Brent, Asia indices, Nifty 500, NIFTYBEES/BANKBEES/ITBEES); NSE full F&O bhavcopy (stock futures/options); option surface enhancements; news uncertainty", "cadence": "Daily EOD; US series lagged 1 trading day", "latest": last_date.strftime("%Y-%m-%d"),
+         "coverage": "Global yields/VIX/EEM/Asia 2007+; INDA 2012+; NIFTYBEES 2009+ (ITBEES 2020+); Nifty 500 2007+; stock F&O 152 origin dates + recent; option gamma/skew 208 cached sessions", "used_for": "Global rates/risk, ETF flow proxies, stock futures OI/basis breadth, option gamma/skew/tails, news uncertainty, constituent breadth"},
         {"name": "Macro / global", "vendor": "Yahoo Finance (India VIX, S&P 500, Nasdaq, USD/INR, crude, gold, US 10Y, DXY)", "cadence": "Daily; US series lagged 1 trading day", "latest": last_date.strftime("%Y-%m-%d"),
          "coverage": "2007-2026", "used_for": "Macro features and risk regime context"},
         {"name": "News", "vendor": "Google News RSS + Economic Times, Moneycontrol, Business Standard, LiveMint, BusinessLine RSS", "cadence": "Live fetch; historical monthly archive", "latest": news.get("summary", {}).get("latest_date", last_date.strftime("%Y-%m-%d")),
@@ -1141,18 +1165,24 @@ def main():
         "title": "Methodology, validation and limitations",
         "summary": (
             "This dashboard combines a Kronos-based central forecast path with V2 adaptive experts, options/F&O positioning, "
-            "breadth, macro and news features. Forecasts are intentionally presented as probability distributions and ranges, "
-            "not deterministic point predictions."
+            "breadth, macro and news features, plus V3 research on stock-level constituent aggregation and orthogonal data. "
+            "Forecasts are intentionally presented as probability distributions and ranges, not deterministic point predictions."
         ),
         "sections": [
             {"heading": "Central forecast",
              "body": "1-month central path: adaptive online hedge over raw Kronos, regime-gated 10/90 drift overlay, trailing drift and flat, weighted by inverse recent realized MAPE over the last 20 ended same-horizon forecasts. Neutral regimes use the raw Kronos path. 3-month central path: causal residual ensemble on top of the gated path using technical, macro, breadth, options and participant positioning features."},
             {"heading": "Probability distribution",
              "body": "Terminal distribution is a conservative mixture: 25% V2 model residual distribution around the central path plus 75% unconditional historical h-day return distribution. Standardized residuals are scaled by current 21-day realized volatility and square-root of horizon. Quantile paths interpolate end offsets with square-root time scaling."},
+            {"heading": "Stock-level aggregation & Phase-3 data (V3)",
+             "body": "Point-in-time Nifty 50 membership is rebuilt for every origin from the index replacement table; top-15 free-float weighted constituents (11-15 active names, ~55% dev / ~69% eval index weight) are forecast with batched Kronos and aggregated into weighted/equal-weight predicted return, breadth, dispersion, sector contributions and covariance-aware error. Phase-3 additions: global rates/risk (US VIX/VVIX, US 5Y/30Y/3M yields, INDA/EEM, Asia, copper/gold, Brent), Nifty 500, ETF turnover/flow proxies, stock futures/options OI and basis breadth, option gamma/skew/tails, news uncertainty and point-in-time constituent breadth. All are causal (US closes lagged one trading day; residual models train only on ended forecasts)."},
             {"heading": "Validation protocol",
-             "body": "Walk-forward evaluation on 2018-2026 origins (73 one-month, 36 three-month forecasts) with all losses trained only on forecasts whose end_date <= origin_date. Foreign flow series lagged one trading day; EOD option bhavcopy/participant OI used for the next session. Metrics: median path MAPE, direction, ±2% hit, beat-naive, Brier score, pinball loss, interval coverage and calibration bins."},
+             "body": "Walk-forward evaluation on 2018-2026 origins (73 one-month, 36 three-month forecasts) with all losses trained only on forecasts whose end_date <= origin_date. V3 re-tests all 223 origins on the same protocol, including causal BMA expert weights based only on prior ended-forecast MAPE. Foreign flow series lagged one trading day; EOD option bhavcopy/participant OI used for the next session. Metrics: median path MAPE, direction, ±2% hit, beat-naive, Brier score, pinball loss, interval coverage and calibration bins."},
             {"heading": "What the evidence shows",
-             "body": "The models have only modest directional edge over flat/drift baselines. 3m V2 models improve median MAPE from 3.42% (gated) to 2.86% (residual ensemble) and direction to 61% (ridge options+breadth 66.7%), with options/breadth features carrying most incremental signal. 1m adaptive hedge improves median MAPE modestly from 1.88% to 1.80% with ±2% hit ~40%. Probabilistic Brier/pinball skill vs a random-walk climatology is near zero/slightly positive — do not treat probabilities as strong alpha."},
+             "body": "The models have only modest directional edge over flat/drift baselines. 3m V2 models improve median MAPE from 3.42% (gated) to 2.84% (residual ensemble) and direction to 61-64%, with options/breadth features carrying most incremental signal. 1m adaptive hedge improves median MAPE modestly from 1.88% to 1.80% with ±2% hit ~40%. V3 stock aggregation and Phase-3 data did not reliably beat these: best new 1m stock variant was 1.82% median MAPE (higher direction 63.0% and ±2% hit 42.5%), best new 3m stock variant 2.91% (higher ±2% hit 19.4%), and Brier differences were within noise (1m 0.236 vs 0.239; 3m 0.217 vs 0.218 on n=32). The causal BMA blend was worse (1.98% / 3.02%). Therefore the V2 central model and 25/75 probability mixture remain the live headline forecast; V3 data are retained for attribution and shown openly in the backtest table and the Constituents & stocks page. Probabilistic skill vs climatology remains near zero — do not treat probabilities as strong alpha."},
+            {"heading": "Known failure modes",
+             "body": "Regime breaks and sharp reversals (e.g., November 2026 +13.4% rally after a bear regime) are not caught by backward-looking weights or stationary historical residuals; bands can fail badly. Raw Kronos paths have a persistent bearish bias (raw 1m end bias -3.6% in eval), which also appears in raw stock-level forecasts; the V2 overlay/hedge adjusts for it but raw constituent aggregate returns should not be read as index targets. Overlapping walk-forward windows inflate apparent sample size; 3m evaluation has only 36 origins. No transaction costs, slippage or position sizing are modeled."},
+            {"heading": "Data timing & caveats",
+             "body": "Option-chain/participant OI and stock F&O bhavcopy are end-of-day data used for the next session; FPI flows and news are lagged one day; US/global instruments are lagged one trading day. News sentiment is rule-based, not a transformer. Breadth uses point-in-time membership for constituent breadth and a legacy current-membership proxy for the original 49-stock breadth block. Participant OI coverage is incomplete in early development years; DII cash-flow history is only 2026. Free-float weights use latest float-share counts x historical prices (approximation to official Nifty weights); India 10-year G-sec daily history was not available from a free reliable endpoint, so global yield-curve factors are used instead. All outputs are research, not investment advice."},
             {"heading": "Known failure modes",
              "body": "Regime breaks and sharp reversals (e.g., November 2026 +13.4% rally after a bear regime) are not caught by backward-looking weights or stationary historical residuals; bands can fail badly. Overlapping walk-forward windows inflate apparent sample size; 3m evaluation has only 36 origins. No transaction costs, slippage or position sizing are modeled."},
             {"heading": "Data timing & caveats",
@@ -1177,6 +1207,7 @@ def main():
         "options": options,
         "breadth_macro": breadth_macro,
         "news": news,
+        "constituents": constituents,
         "backtest": backtest,
         "details": details,
         "data_sources": data_sources,
